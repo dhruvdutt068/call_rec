@@ -17,4 +17,10 @@ interface RecordingLogDao {
 
     @Query("DELETE FROM recording_logs")
     suspend fun clearAllLogs()
+
+    @Query("DELETE FROM recording_logs WHERE createdAt < :cutoffTime")
+    suspend fun deleteLogsOlderThan(cutoffTime: Long)
+
+    @Query("DELETE FROM recording_logs WHERE id NOT IN (SELECT id FROM recording_logs ORDER BY createdAt DESC LIMIT :keepCount)")
+    suspend fun trimLogs(keepCount: Int = 200)
 }

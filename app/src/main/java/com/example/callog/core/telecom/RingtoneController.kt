@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
@@ -38,6 +39,7 @@ open class RingtoneController @Inject constructor(
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var mediaPlayer: MediaPlayer? = null
+    private var callWaitingToneGenerator: ToneGenerator? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var isPlaying = false
 
@@ -153,9 +155,11 @@ open class RingtoneController @Inject constructor(
         val callId = currentCallId
         synchronized(lock) {
 
-            // Hardware kill-switch: If call already answered on Samsung screen
+            // Call waiting edge case: If device is in an active call, play gentle call-waiting alert tone
             if (audioManager?.mode == AudioManager.MODE_IN_CALL || audioManager?.mode == AudioManager.MODE_IN_COMMUNICATION) {
-                Log.i(TAG, "Audio mode is already in communication/call. Aborting ringtone playback.")
+                Log.i(TAG, "Audio mode is already in communication/call. Playing call-waiting tone instead of full ringer.")
+                DeveloperLogger.info("CALL_WAITING_ALERT", "Active call mode detected. Playing call-waiting beep tone.")
+                playCallWaitingAlert()
                 return
             }
 
@@ -250,6 +254,11 @@ open class RingtoneController @Inject constructor(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed playing ringtone uri: $ringtoneUri. Falling back to default tone.", e)
                 DeveloperLogger.error("RINGTONE_PLAYBACK_ERROR", "Failed playing ringtone uri: $ringtoneUri", e)
+                try {
+                    mediaPlayer?.release()
+                } catch (_: Exception) {}
+                mediaPlayer = null
+                isPlaying = false
                 playDefaultFallback()
             }
         }
@@ -257,6 +266,12 @@ open class RingtoneController @Inject constructor(
 
     private fun playDefaultFallback() {
         try {
+            try {
+                mediaPlayer?.release()
+            } catch (_: Exception) {}
+            mediaPlayer = null
+            isPlaying = false
+
             val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             if (defaultUri != null) {
@@ -279,6 +294,29 @@ open class RingtoneController @Inject constructor(
         } catch (ex: Exception) {
             Log.e(TAG, "Fallback ringtone playback also failed", ex)
             DeveloperLogger.error("RINGTONE_FALLBACK_FAILED", "Fallback ringtone failed", ex)
+        }
+    }
+
+    private fun playCallWaitingAlert() {
+        try {
+            callWaitingToneGenerator?.release()
+            val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
+            callWaitingToneGenerator = toneGen
+            toneGen.startTone(ToneGenerator.TONE_SUP_CALL_WAITING, 400)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to play call waiting tone", e)
+        }
+
+        val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        if (ringerMode != AudioManager.RINGER_MODE_SILENT) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(200)
+                }
+            } catch (_: Exception) {}
         }
     }
 
@@ -327,6 +365,14 @@ open class RingtoneController @Inject constructor(
         }
 
         stopVibration()
+        try {
+            callWaitingToneGenerator?.stopTone()
+            callWaitingToneGenerator?.release()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error releasing call waiting tone generator", e)
+        } finally {
+            callWaitingToneGenerator = null
+        }
         abandonAudioFocus()
     }
 

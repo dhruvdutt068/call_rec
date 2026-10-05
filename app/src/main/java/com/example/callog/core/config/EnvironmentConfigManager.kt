@@ -18,8 +18,8 @@ class EnvironmentConfigManager @Inject constructor(
 ) {
     private val TAG = "EnvironmentConfigMgr"
     private val PREFS_NAME = "app_environment_prefs"
-
     private val KEY_ACTIVE_ENV = "key_active_environment"
+    private val KEY_MIGRATED_PROD_DEFAULT = "key_migrated_prod_default_v2"
 
     // Key prefixes for environments
     private fun getPrefix(env: AppEnvironment) = env.name.lowercase()
@@ -32,15 +32,24 @@ class EnvironmentConfigManager @Inject constructor(
     private val environmentChangeListeners = mutableListOf<() -> Unit>()
 
     private fun loadActiveEnvironment(): AppEnvironment {
+        // One-time automatic migration to ensure Production is the default environment across existing and new installs
+        if (!prefs.getBoolean(KEY_MIGRATED_PROD_DEFAULT, false)) {
+            prefs.edit()
+                .putString(KEY_ACTIVE_ENV, AppEnvironment.PRODUCTION.name)
+                .putBoolean(KEY_MIGRATED_PROD_DEFAULT, true)
+                .apply()
+            return AppEnvironment.PRODUCTION
+        }
+
         val flavorDefault = try {
             val resId = context.resources.getIdentifier("app_environment", "string", context.packageName)
             if (resId != 0) {
                 AppEnvironment.fromString(context.getString(resId))
             } else {
-                AppEnvironment.DEVELOPMENT
+                AppEnvironment.PRODUCTION
             }
         } catch (e: Exception) {
-            AppEnvironment.DEVELOPMENT
+            AppEnvironment.PRODUCTION
         }
         val raw = prefs.getString(KEY_ACTIVE_ENV, flavorDefault.name)
         return AppEnvironment.fromString(raw)

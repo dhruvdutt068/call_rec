@@ -27,9 +27,10 @@ import com.example.callog.data.local.entity.*
         LeadStageEntity::class,
         LeadStatusEntity::class,
         LeadTaskEntity::class,
-        LeadNoteEntity::class
+        LeadNoteEntity::class,
+        SyncCursorEntity::class
     ],
-    version = 25,
+    version = 27,
     exportSchema = false
 )
 @TypeConverters(Converters::class)

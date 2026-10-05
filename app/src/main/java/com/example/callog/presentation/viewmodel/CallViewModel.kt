@@ -222,7 +222,16 @@ class CallViewModel @Inject constructor(
         viewModelScope.launch {
             val cutoff = System.currentTimeMillis() - (7L * 24 * 60 * 60 * 1000)
             syncLogDao.deleteLogsOlderThan(cutoff)
-            syncLogDao.trimLogs(300)
+            syncLogDao.trimLogs(150)
+            recordingLogDao.deleteLogsOlderThan(cutoff)
+            recordingLogDao.trimLogs(200)
+        }
+    }
+
+    fun cancelActiveSync() {
+        viewModelScope.launch {
+            syncManager.cancelAllSync()
+            DeveloperLogger.warning("SYNC_CANCELLED", "Active synchronization cancelled by developer.")
         }
     }
 

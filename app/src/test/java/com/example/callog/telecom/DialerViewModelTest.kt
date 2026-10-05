@@ -278,6 +278,7 @@ class DialerViewModelTest {
         override fun stopSync() {}
         override fun schedulePeriodicSync(intervalMinutes: Long) {}
         override fun cancelPeriodicSync() {}
+        override fun cancelAllSync() {}
         override suspend fun forceResetAndSync() {}
     }
 }

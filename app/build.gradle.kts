@@ -43,7 +43,7 @@ android {
 
         // Supabase Prod
         buildConfigField("String", "SUPABASE_PROD_URL", "\"${getSecret("supabase.prod.url", "https://nmhgdhehsfcootlqwumw.supabase.co")}\"")
-        buildConfigField("String", "SUPABASE_PROD_ANON_KEY", "\"${getSecret("supabase.prod.anon_key", "")}\"")
+        buildConfigField("String", "SUPABASE_PROD_ANON_KEY", "\"${getSecret("supabase.prod.anon_key", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5taGdkaGVoc2Zjb290bHF3dW13Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgzMjc1OTEsImV4cCI6MjEwMzkwMzU5MX0.ThJvtEr2kmmaPQIPFBy-bCJIliHVqv2m_2SS-ZR2Gm0")}\"")
 
         // Firebase Dev
         buildConfigField("String", "FIREBASE_DEV_PROJECT_ID", "\"${getSecret("firebase.dev.project_id", "allset-491218")}\"")
@@ -90,13 +90,13 @@ android {
     flavorDimensions += "environment"
 
     productFlavors {
-        create("dev") {
-            dimension = "environment"
-            resValue("string", "app_environment", "Development")
-        }
         create("prod") {
             dimension = "environment"
             resValue("string", "app_environment", "Production")
+        }
+        create("dev") {
+            dimension = "environment"
+            resValue("string", "app_environment", "Development")
         }
     }
 

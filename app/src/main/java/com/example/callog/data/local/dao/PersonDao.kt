@@ -32,26 +32,29 @@ interface PersonDao {
     suspend fun getPersonWithDetailsById(id: String): PersonWithDetails?
 
     @Transaction
-    @Query("SELECT * FROM people ORDER BY displayName ASC")
+    @Query("SELECT * FROM people WHERE deletedAt IS NULL ORDER BY displayName ASC")
     fun getAllPeopleWithDetailsFlow(): Flow<List<PersonWithDetails>>
 
     @Transaction
-    @Query("SELECT * FROM people ORDER BY displayName ASC")
+    @Query("SELECT * FROM people WHERE deletedAt IS NULL ORDER BY displayName ASC")
     suspend fun getAllPeopleWithDetails(): List<PersonWithDetails>
 
     @Transaction
-    @Query("SELECT * FROM people WHERE syncStatus = 'SYNCED' ORDER BY displayName ASC")
+    @Query("SELECT * FROM people WHERE syncStatus = 'SYNCED' AND deletedAt IS NULL ORDER BY displayName ASC")
     fun getSyncedPeopleWithDetailsFlow(): Flow<List<PersonWithDetails>>
 
     @Transaction
-    @Query("SELECT * FROM people WHERE syncStatus = 'SYNCED' ORDER BY displayName ASC")
+    @Query("SELECT * FROM people WHERE syncStatus = 'SYNCED' AND deletedAt IS NULL ORDER BY displayName ASC")
     suspend fun getSyncedPeopleWithDetails(): List<PersonWithDetails>
 
-    @Query("SELECT * FROM people WHERE syncStatus != 'SYNCED'")
+    @Query("SELECT * FROM people WHERE syncStatus != 'SYNCED' AND deletedAt IS NULL")
     suspend fun getPendingPeople(): List<PersonEntity>
 
     @Query("DELETE FROM people WHERE id = :id")
     suspend fun deletePersonById(id: String)
+
+    @Query("UPDATE people SET deletedAt = :deletedAt, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun softDeletePerson(id: String, deletedAt: Long = System.currentTimeMillis(), updatedAt: Long = System.currentTimeMillis())
 
     @Query("UPDATE people SET syncStatus = :status, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updatePersonSyncStatus(id: String, status: String, updatedAt: Long = System.currentTimeMillis())
@@ -65,6 +68,34 @@ interface PersonDao {
 
     @Query("UPDATE contact_aliases SET personId = :newPersonId WHERE personId = :oldPersonId")
     suspend fun reassignAliasesPersonId(oldPersonId: String, newPersonId: String)
+
+    @Query("""
+        SELECT COUNT(*) FROM (
+            SELECT normalizedNumber 
+            FROM phone_numbers 
+            GROUP BY normalizedNumber 
+            HAVING COUNT(DISTINCT personId) > 1
+        )
+    """)
+    suspend fun getDuplicatePhonePeopleCount(): Int
+
+    @Query("""
+        DELETE FROM phone_numbers 
+        WHERE id NOT IN (
+            SELECT MIN(id) 
+            FROM phone_numbers 
+            GROUP BY normalizedNumber
+        )
+    """)
+    suspend fun purgeDuplicatePhoneNumbers()
+
+    @Query("""
+        DELETE FROM people 
+        WHERE id NOT IN (SELECT DISTINCT personId FROM phone_numbers)
+          AND id NOT IN (SELECT DISTINCT personId FROM contact_aliases)
+          AND id NOT IN (SELECT DISTINCT personId FROM sales_calls WHERE personId IS NOT NULL)
+    """)
+    suspend fun cleanupOrphanedPeople(): Int
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPhoneNumber(phoneNumber: PhoneNumberEntity)
 
@@ -151,18 +182,70 @@ interface PersonDao {
     @Query("UPDATE devices SET lastSyncAt = :lastSyncAt WHERE id = :id")
     suspend fun updateDeviceLastSync(id: String, lastSyncAt: Long)
 
+    // --- Sync Cursors ---
+    @Query("SELECT * FROM sync_cursors WHERE entityType = :entityType LIMIT 1")
+    suspend fun getSyncCursor(entityType: String): SyncCursorEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSyncCursor(cursor: SyncCursorEntity)
+
+    @Query("DELETE FROM sync_cursors WHERE entityType = :entityType")
+    suspend fun clearSyncCursor(entityType: String)
+
+    @Query("DELETE FROM people WHERE syncStatus = 'SYNCED'")
+    suspend fun clearAllSyncedPeople()
+
+    @Query("DELETE FROM phone_numbers WHERE syncStatus = 'SYNCED'")
+    suspend fun clearAllSyncedPhoneNumbers()
+
+    @Query("DELETE FROM contact_aliases WHERE syncStatus = 'SYNCED'")
+    suspend fun clearAllSyncedAliases()
+
+    @Transaction
+    suspend fun clearAllSyncedContacts(entityType: String = "GLOBAL_CONTACTS") {
+        clearAllSyncedAliases()
+        clearAllSyncedPhoneNumbers()
+        clearAllSyncedPeople()
+        clearSyncCursor(entityType)
+    }
+
+    @Transaction
+    suspend fun applySyncBatch(
+        peopleToUpsert: List<PersonEntity>,
+        phoneNumbersToUpsert: List<PhoneNumberEntity>,
+        aliasesToUpsert: List<ContactAliasEntity>,
+        peopleIdsToDelete: List<String>,
+        cursor: SyncCursorEntity
+    ) {
+        if (peopleToUpsert.isNotEmpty()) {
+            insertPeople(peopleToUpsert)
+        }
+        if (phoneNumbersToUpsert.isNotEmpty()) {
+            insertPhoneNumbers(phoneNumbersToUpsert)
+        }
+        if (aliasesToUpsert.isNotEmpty()) {
+            insertAliases(aliasesToUpsert)
+        }
+        for (id in peopleIdsToDelete) {
+            deletePersonById(id)
+        }
+        saveSyncCursor(cursor)
+    }
+
     // --- Search Queries ---
     @Transaction
     @Query("""
         SELECT DISTINCT p.* FROM people p
         LEFT JOIN phone_numbers pn ON p.id = pn.personId
         LEFT JOIN contact_aliases ca ON p.id = ca.personId
-        WHERE p.displayName LIKE '%' || :query || '%'
+        WHERE p.deletedAt IS NULL AND (
+           p.displayName LIKE '%' || :query || '%'
            OR (p.companyName IS NOT NULL AND p.companyName LIKE '%' || :query || '%')
            OR pn.phoneNumber LIKE '%' || :query || '%'
            OR pn.normalizedNumber LIKE '%' || :query || '%'
            OR ca.aliasName LIKE '%' || :query || '%'
            OR ca.phoneNumber LIKE '%' || :query || '%'
+        )
         ORDER BY p.displayName ASC
     """)
     fun searchPeopleWithDetailsFlow(query: String): Flow<List<PersonWithDetails>>
@@ -172,12 +255,14 @@ interface PersonDao {
         SELECT DISTINCT p.* FROM people p
         LEFT JOIN phone_numbers pn ON p.id = pn.personId
         LEFT JOIN contact_aliases ca ON p.id = ca.personId
-        WHERE p.displayName LIKE '%' || :query || '%'
+        WHERE p.deletedAt IS NULL AND (
+           p.displayName LIKE '%' || :query || '%'
            OR (p.companyName IS NOT NULL AND p.companyName LIKE '%' || :query || '%')
            OR pn.phoneNumber LIKE '%' || :query || '%'
            OR pn.normalizedNumber LIKE '%' || :query || '%'
            OR ca.aliasName LIKE '%' || :query || '%'
            OR ca.phoneNumber LIKE '%' || :query || '%'
+        )
         ORDER BY p.displayName ASC
     """)
     suspend fun searchPeopleWithDetails(query: String): List<PersonWithDetails>

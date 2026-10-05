@@ -100,19 +100,27 @@ class ActivePresetProviderImpl @Inject constructor(
 
     private fun defaultFallbackPreset(): AppPreset {
         return AppPreset(
-            id = "fallback_dev",
-            name = "Development",
-            environment = PresetEnvironment.DEVELOPMENT,
-            description = "Default fallback development profile",
+            id = "fallback_prod",
+            name = "Production",
+            environment = PresetEnvironment.PRODUCTION,
+            description = "Default fallback production profile",
             configuration = PresetConfiguration(
-                supabaseUrl = SupabaseDefaults.DEV_URL,
-                firebaseProjectId = com.example.callog.core.config.FirebaseDefaults.DEV_CONFIG.projectId,
-                firebaseAppId = com.example.callog.core.config.FirebaseDefaults.DEV_CONFIG.appId,
-                storageBucket = com.example.callog.core.config.FirebaseDefaults.DEV_CONFIG.storageBucket,
-                gcmSenderId = com.example.callog.core.config.FirebaseDefaults.DEV_CONFIG.gcmSenderId,
-                databaseUrl = com.example.callog.core.config.FirebaseDefaults.DEV_CONFIG.databaseUrl,
-                firebaseDatabaseId = com.example.callog.core.config.FirebaseDefaults.DEV_CONFIG.databaseId,
-                apiBaseUrl = "https://dev-api.callog.internal"
+                supabaseUrl = SupabaseDefaults.PROD_URL,
+                firebaseProjectId = com.example.callog.core.config.FirebaseDefaults.PROD_CONFIG.projectId,
+                firebaseAppId = com.example.callog.core.config.FirebaseDefaults.PROD_CONFIG.appId,
+                storageBucket = com.example.callog.core.config.FirebaseDefaults.PROD_CONFIG.storageBucket,
+                gcmSenderId = com.example.callog.core.config.FirebaseDefaults.PROD_CONFIG.gcmSenderId,
+                databaseUrl = com.example.callog.core.config.FirebaseDefaults.PROD_CONFIG.databaseUrl,
+                firebaseDatabaseId = com.example.callog.core.config.FirebaseDefaults.PROD_CONFIG.databaseId,
+                apiBaseUrl = "https://api.callog.com",
+                features = mapOf(
+                    PresetConfiguration.FEATURE_DEV_DIAGNOSTICS to false,
+                    PresetConfiguration.FEATURE_CALL_SIMULATOR to false,
+                    PresetConfiguration.FEATURE_DEBUG_LOGGING to false,
+                    PresetConfiguration.FEATURE_EXPERIMENTAL_CALL_UI to false,
+                    PresetConfiguration.FEATURE_FAKE_RECORDINGS to false,
+                    PresetConfiguration.FEATURE_NETWORK_INSPECTOR to false
+                )
             ),
             isActive = true
         )

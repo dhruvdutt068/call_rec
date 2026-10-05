@@ -35,6 +35,9 @@ class ContactRingtoneSyncTest {
     private lateinit var mediaStoreExporter: MediaStoreRingtoneExporter
     private lateinit var syncManager: ContactRingtoneSyncManager
     private lateinit var fakeRingtoneController: CallSessionManagerTest.FakeRingtoneController
+    private lateinit var fakeDialerRoleManager: FakeDialerRoleManager
+    private lateinit var fakePersonRepo: CallSessionManagerTest.FakePersonRepository
+    private lateinit var fakeLeadRepo: CallSessionManagerTest.FakeLeadRepository
     private lateinit var callSessionManager: CallSessionManager
 
     private fun createFakeContext(): Context {
@@ -56,9 +59,10 @@ class ContactRingtoneSyncTest {
         syncManager = ContactRingtoneSyncManager(fakeContext, mediaStoreExporter, fakeLeadStatusDao)
 
         fakeRingtoneController = CallSessionManagerTest.FakeRingtoneController(fakeContext)
+        fakeDialerRoleManager = FakeDialerRoleManager(fakeContext, isDefault = false)
 
-        val fakePersonRepo = CallSessionManagerTest.FakePersonRepository()
-        val fakeLeadRepo = CallSessionManagerTest.FakeLeadRepository()
+        fakePersonRepo = CallSessionManagerTest.FakePersonRepository()
+        fakeLeadRepo = CallSessionManagerTest.FakeLeadRepository()
         val fakeCallRepo = CallSessionManagerTest.FakeCallRepository()
         val fakeSimRepo = CallSessionManagerTest.FakeSimRepository(fakeContext)
         val fakeAudioCtrl = com.example.callog.core.telecom.CallAudioController(fakeContext)
@@ -80,7 +84,7 @@ class ContactRingtoneSyncTest {
             callHapticManager = fakeHapticMgr,
             dtmfTonePlayer = fakeDtmfPlayer,
             contactsProvider = com.example.callog.data.provider.ContactsProvider(fakeContext),
-            dialerRoleManager = com.example.callog.domain.service.DialerRoleManager(fakeContext),
+            dialerRoleManager = fakeDialerRoleManager,
             callRecordingController = CallSessionManagerTest.FakeCallRecordingController(),
             recordingRepository = CallSessionManagerTest.FakeRecordingRepository(),
             contactRingtoneSyncManager = syncManager,
@@ -115,10 +119,76 @@ class ContactRingtoneSyncTest {
     }
 
     // ─────────────────────────────────────────────────────────────
-    // 3. Unknown Number that IS a CRM Lead plays status ringtone
+    // 3. Bug C1: Default Dialer Mode Plays Ringtone for Saved Contacts
     // ─────────────────────────────────────────────────────────────
     @Test
-    fun testUnknownNumberMatchingLeadMasterPlaysLeadRingtone() = runBlocking {
+    fun testDefaultDialerModePlaysRingtoneForSavedContacts() = runBlocking {
+        fakeDialerRoleManager.isDefault = true
+
+        val person = Person(
+            id = "P201",
+            displayName = "Ananya Roy",
+            phoneNumbers = listOf(
+                com.example.callog.domain.model.PhoneNumber("PN201", "P201", "+91 91234 56789", "9123456789")
+            )
+        )
+        fakePersonRepo.people["9123456789"] = person
+        fakePersonRepo.peopleById["P201"] = person
+
+        callSessionManager.onTelecomCallAdded(
+            callId = "call_saved_contact",
+            rawNumber = "+91 91234 56789",
+            telecomDisplayName = "Ananya Roy",
+            direction = CallDirection.INCOMING,
+            initialState = CallState.RINGING,
+            capabilities = CallCapabilities(),
+            accountHandleId = null,
+            accountComponentName = null
+        )
+
+        kotlinx.coroutines.delay(100)
+
+        assertTrue(
+            "Default dialer mode must always play ringtone for saved contacts (Bug C1 fix)",
+            fakeRingtoneController.started
+        )
+        assertEquals("call_saved_contact", fakeRingtoneController.lastCallId)
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 4. Bug C2: Default Dialer Mode Plays Ringtone for Unknown Non-CRM
+    // ─────────────────────────────────────────────────────────────
+    @Test
+    fun testDefaultDialerModePlaysRingtoneForUnknownNonCrmCaller() = runBlocking {
+        fakeDialerRoleManager.isDefault = true
+
+        callSessionManager.onTelecomCallAdded(
+            callId = "call_unknown_non_crm",
+            rawNumber = "+91 77777 88888",
+            telecomDisplayName = "Unknown Stranger",
+            direction = CallDirection.INCOMING,
+            initialState = CallState.RINGING,
+            capabilities = CallCapabilities(),
+            accountHandleId = null,
+            accountComponentName = null
+        )
+
+        kotlinx.coroutines.delay(100)
+
+        assertTrue(
+            "Default dialer mode must play default ringtone for unknown non-CRM callers (Bug C2 fix)",
+            fakeRingtoneController.started
+        )
+        assertEquals("call_unknown_non_crm", fakeRingtoneController.lastCallId)
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 5. Bug C3: Companion Mode Silences In-App Audio for Live Calls
+    // ─────────────────────────────────────────────────────────────
+    @Test
+    fun testCompanionModeSilencesInAppAudioForLiveIncomingCalls() = runBlocking {
+        fakeDialerRoleManager.isDefault = false
+
         // Seed LeadMaster in Room
         val leadEntity = LeadMasterEntity(
             id = 501L,
@@ -130,7 +200,7 @@ class ContactRingtoneSyncTest {
         fakeLeadStatusDao.insertLeadStatus(LeadStatusEntity(id = 1L, name = "HOT"))
 
         callSessionManager.onTelecomCallAdded(
-            callId = "call_crm_unknown",
+            callId = "call_crm_live",
             rawNumber = "+91 99887 76655",
             telecomDisplayName = "Vikram Patel",
             direction = CallDirection.INCOMING,
@@ -142,42 +212,57 @@ class ContactRingtoneSyncTest {
 
         kotlinx.coroutines.delay(100)
 
-        // Verifies ringtone played for the unknown caller because they are a CRM lead!
-        assertTrue("Ringtone must start for unknown caller who is a CRM lead", fakeRingtoneController.started)
-        assertEquals("call_crm_unknown", fakeRingtoneController.lastCallId)
-        assertEquals("Vikram Patel", fakeRingtoneController.lastPerson?.displayName)
-        assertEquals(LeadStatus.HOT, fakeRingtoneController.lastLead?.status)
+        // Verifies companion mode suppresses in-app audio so OEM dialer rings natively with zero dual-ringing collision
+        assertFalse(
+            "Companion mode must NOT play in-app ringtone on live calls to prevent dual-ringing collision (Bug C3 fix)",
+            fakeRingtoneController.started
+        )
     }
 
     // ─────────────────────────────────────────────────────────────
-    // 4. Unknown Caller who is NOT a CRM Lead does NOT ring in-app
-    //    (Delegating to Samsung's native default ringer cleanly)
+    // 6. Simulated Calls Play In-App Ringtone in Both Modes
     // ─────────────────────────────────────────────────────────────
     @Test
-    fun testUnknownCallerNonCrmDoesNotPlayInAppRingtone() = runBlocking {
+    fun testSimulatedCallPlaysInAppRingtoneInBothModes() = runBlocking {
+        // Mode 1: Companion mode (isDefault = false)
+        fakeDialerRoleManager.isDefault = false
         callSessionManager.onTelecomCallAdded(
-            callId = "call_spam_unknown",
-            rawNumber = "+91 11223 34455",
-            telecomDisplayName = "Spam Unknown",
+            callId = "sim_100",
+            rawNumber = "+91 99999 11111",
+            telecomDisplayName = "Simulated Demo Caller",
             direction = CallDirection.INCOMING,
             initialState = CallState.RINGING,
             capabilities = CallCapabilities(),
             accountHandleId = null,
             accountComponentName = null
         )
-
         kotlinx.coroutines.delay(100)
+        assertTrue("Simulated calls must play in-app audio even in companion mode", fakeRingtoneController.started)
 
-        // Verifies app suppresses in-app audio so Samsung default ringtone rings alone with no dual-ring race!
-        assertFalse(
-            "Non-CRM unknown caller must NOT trigger in-app ringtone to prevent dual-ringing against Samsung system ringer",
-            fakeRingtoneController.started
+        // Mode 2: Default dialer mode (isDefault = true)
+        fakeRingtoneController.started = false
+        fakeDialerRoleManager.isDefault = true
+        callSessionManager.onTelecomCallAdded(
+            callId = "sim_101",
+            rawNumber = "+91 99999 22222",
+            telecomDisplayName = "Simulated Demo Caller 2",
+            direction = CallDirection.INCOMING,
+            initialState = CallState.RINGING,
+            capabilities = CallCapabilities(),
+            accountHandleId = null,
+            accountComponentName = null
         )
+        kotlinx.coroutines.delay(100)
+        assertTrue("Simulated calls must play in-app audio in default dialer mode", fakeRingtoneController.started)
     }
 
     // ─────────────────────────────────────────────────────────────
     // Fakes
     // ─────────────────────────────────────────────────────────────
+    class FakeDialerRoleManager(context: Context, var isDefault: Boolean = false) : com.example.callog.domain.service.DialerRoleManager(context) {
+        override fun isRoleHeld(): Boolean = isDefault
+    }
+
     class FakeRingtoneRepository : RingtoneRepository {
         var hotUri: Uri? = null
         var warmUri: Uri? = null

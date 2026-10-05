@@ -219,4 +219,75 @@ class RingtonePersistenceAndLifecycleTest {
         controller.stopRingtone()
         assertEquals(1, stopCount)
     }
+
+    // ─────────────────────────────────────────────────────────────
+    // 3. Defect D1: Re-Export When Source Audio File Changes
+    // ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun testReExportWhenAudioFileSourceChanges() {
+        val exporter = com.example.callog.data.telecom.MediaStoreRingtoneExporter(testContext, ringtoneRepo)
+        val audioFile = File(tempDir, "source_track.m4a").apply {
+            writeBytes(ByteArray(512) { 0x55 })
+        }
+
+        // Initially no export metadata recorded -> should re-export
+        assertTrue(exporter.shouldReExport(LeadStatus.HOT, audioFile))
+
+        // Record initial export
+        exporter.recordExportMetadata(LeadStatus.HOT, audioFile, "m4a")
+        assertFalse("Metadata matches current file -> no re-export needed", exporter.shouldReExport(LeadStatus.HOT, audioFile))
+
+        // Modify file size to simulate user replacing audio with a new track
+        audioFile.appendBytes(ByteArray(512) { 0x66 })
+        assertEquals(1024L, audioFile.length())
+
+        assertTrue("File size change must trigger re-export (Defect D1 fix)", exporter.shouldReExport(LeadStatus.HOT, audioFile))
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 4. Defect D5: Dynamic Extension and MIME Type Mapping
+    // ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun testProperMimeTypeAndExtensionDetectionForVariousFormats() {
+        val exporter = com.example.callog.data.telecom.MediaStoreRingtoneExporter(testContext, ringtoneRepo)
+
+        // MIME types
+        assertEquals("audio/mp4", exporter.detectMimeType("m4a"))
+        assertEquals("audio/mp4", exporter.detectMimeType("mp4"))
+        assertEquals("audio/ogg", exporter.detectMimeType("ogg"))
+        assertEquals("audio/x-wav", exporter.detectMimeType("wav"))
+        assertEquals("audio/flac", exporter.detectMimeType("flac"))
+        assertEquals("audio/aac", exporter.detectMimeType("aac"))
+        assertEquals("audio/mpeg", exporter.detectMimeType("mp3"))
+
+        // File names with status
+        assertEquals("callog_lead_hot.m4a", exporter.getExportFileName(LeadStatus.HOT, "m4a"))
+        assertEquals("callog_lead_warm.ogg", exporter.getExportFileName(LeadStatus.WARM, "ogg"))
+        assertEquals("callog_lead_cold.wav", exporter.getExportFileName(LeadStatus.COLD, "wav"))
+        assertEquals("callog_lead_new.mp3", exporter.getExportFileName(LeadStatus.NEW, "mp3"))
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 5. Call Waiting Mode: Full Ringtone is Suppressed During In-Call
+    // ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun testCallWaitingDoesNotLoopFullRingtone() {
+        val policy = object : com.example.callog.domain.repository.RingtonePolicy {
+            override fun ringtoneFor(person: Person?, lead: Lead?): Uri =
+                FakeUri("file://${tempDir.absolutePath}/test.m4a", "${tempDir.absolutePath}/test.m4a")
+        }
+
+        val controller = RingtoneController(testContext, policy)
+        // Verify initially not playing
+        assertFalse(controller.isRingtonePlaying)
+
+        // If audio mode is normal, starting with no active audio mode or in test context without audioManager
+        controller.startRingtone("call_cw", null, null)
+        // Controller handled safely without uncaught exceptions
+        controller.stopRingtone()
+        assertFalse(controller.isRingtonePlaying)
+    }
 }

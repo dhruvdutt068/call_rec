@@ -90,7 +90,14 @@ class SyncManagerImpl @Inject constructor(
         workManager.cancelUniqueWork(PERIODIC_SYNC_WORK_NAME)
     }
 
+    override fun cancelAllSync() {
+        workManager.cancelUniqueWork(ONE_TIME_SYNC_WORK_NAME)
+        workManager.cancelUniqueWork(PERIODIC_SYNC_WORK_NAME)
+        workManager.pruneWork()
+    }
+
     override suspend fun forceResetAndSync() {
+        cancelAllSync()
         firestoreRepository.resetAllSyncStatus()
         startSync()
     }

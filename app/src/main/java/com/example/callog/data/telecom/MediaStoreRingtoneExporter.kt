@@ -81,20 +81,34 @@ class MediaStoreRingtoneExporter @Inject constructor(
         }
 
         val targetTitle = "$CALLOG_RINGTONE_PREFIX ${status.name.lowercase().replaceFirstChar { it.uppercase() }}"
-        val fileName = "callog_lead_${status.name.lowercase()}.mp3"
+        val ext = file.extension.lowercase().ifEmpty { "mp3" }
+        val mime = detectMimeType(ext)
+        val fileName = getExportFileName(status, ext)
 
         // 1. Check if already exported and exists in MediaStore
         val existingUri = findExistingRingtoneInMediaStore(targetTitle)
         if (existingUri != null) {
-            DeveloperLogger.info("MEDIA_STORE_ALREADY_EXISTS", "Found existing MediaStore ringtone for $status: $existingUri")
-            return existingUri
+            if (!shouldReExport(status, file)) {
+                DeveloperLogger.info("MEDIA_STORE_ALREADY_EXISTS", "Found existing up-to-date MediaStore ringtone for $status: $existingUri")
+                return existingUri
+            } else {
+                DeveloperLogger.info(
+                    "MEDIA_STORE_STALE_DETECTED",
+                    "Source file changed for $status. Deleting obsolete MediaStore entry."
+                )
+                try {
+                    context.contentResolver.delete(existingUri, null, null)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed deleting stale MediaStore entry $existingUri", e)
+                }
+            }
         }
 
         // 2. Insert new entry in MediaStore
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.TITLE, targetTitle)
             put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+            put(MediaStore.Audio.Media.MIME_TYPE, mime)
             put(MediaStore.Audio.Media.IS_RINGTONE, 1)
             put(MediaStore.Audio.Media.IS_NOTIFICATION, 0)
             put(MediaStore.Audio.Media.IS_ALARM, 0)
@@ -129,15 +143,55 @@ class MediaStoreRingtoneExporter @Inject constructor(
                 context.contentResolver.update(newUri, updateValues, null, null)
             }
 
+            recordExportMetadata(status, file, ext)
+
             DeveloperLogger.success(
                 "MEDIA_STORE_EXPORT_SUCCESS",
-                "Exported CRM ringtone for $status to public MediaStore: $newUri"
+                "Exported CRM ringtone for $status to public MediaStore: $newUri (mime=$mime, file=$fileName)"
             )
             return newUri
         } catch (e: Exception) {
             context.contentResolver.delete(newUri, null, null)
             throw e
         }
+    }
+
+    fun detectMimeType(extension: String): String = when (extension.lowercase()) {
+        "m4a", "mp4" -> "audio/mp4"
+        "ogg", "oga" -> "audio/ogg"
+        "wav" -> "audio/x-wav"
+        "flac" -> "audio/flac"
+        "aac" -> "audio/aac"
+        else -> "audio/mpeg"
+    }
+
+    fun getExportFileName(status: LeadStatus, extension: String): String {
+        val ext = extension.lowercase().ifEmpty { "mp3" }
+        return "callog_lead_${status.name.lowercase()}.$ext"
+    }
+
+    fun shouldReExport(status: LeadStatus, file: File): Boolean {
+        val prefs = try {
+            context.getSharedPreferences("callog_mediastore_ringtone_exports", Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            null
+        } ?: return true
+        val savedLength = prefs.getLong("${status.name}_source_len", -1L)
+        val savedModified = prefs.getLong("${status.name}_source_mod", -1L)
+        return savedLength != file.length() || savedModified != file.lastModified()
+    }
+
+    fun recordExportMetadata(status: LeadStatus, file: File, ext: String) {
+        val prefs = try {
+            context.getSharedPreferences("callog_mediastore_ringtone_exports", Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            null
+        }
+        prefs?.edit()
+            ?.putLong("${status.name}_source_len", file.length())
+            ?.putLong("${status.name}_source_mod", file.lastModified())
+            ?.putString("${status.name}_source_ext", ext)
+            ?.apply()
     }
 
     private fun findExistingRingtoneInMediaStore(title: String): Uri? {

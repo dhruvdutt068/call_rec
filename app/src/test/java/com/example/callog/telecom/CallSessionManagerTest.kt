@@ -57,6 +57,8 @@ class CallSessionManagerTest {
         val fakeHapticManager = FakeCallHapticManager(fakeContext)
         val fakeDtmfTonePlayer = FakeDtmfTonePlayer()
 
+        val fakeDialerRoleManager = FakeDialerRoleManager(fakeContext, isDefault = true)
+
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepository,
@@ -70,7 +72,7 @@ class CallSessionManagerTest {
             callHapticManager = fakeHapticManager,
             dtmfTonePlayer = fakeDtmfTonePlayer,
             contactsProvider = com.example.callog.data.provider.ContactsProvider(fakeContext),
-            dialerRoleManager = com.example.callog.domain.service.DialerRoleManager(fakeContext),
+            dialerRoleManager = fakeDialerRoleManager,
             callRecordingController = FakeCallRecordingController(),
             recordingRepository = FakeRecordingRepository()
         )
@@ -746,6 +748,10 @@ class CallSessionManagerTest {
         }
         override fun playDtmfTone(callId: String, digit: Char) { lastDtmfDigit = digit }
         override fun stopDtmfTone(callId: String) {}
+    }
+
+    class FakeDialerRoleManager(context: Context, var isDefault: Boolean = true) : com.example.callog.domain.service.DialerRoleManager(context) {
+        override fun isRoleHeld(): Boolean = isDefault
     }
 
     class FakeRingtonePolicy : com.example.callog.domain.repository.RingtonePolicy {

@@ -46,12 +46,15 @@ class SyncWorker(
         fun supabaseService(): SupabaseService
         fun simManager(): com.example.callog.data.provider.SimManager
         fun personRepository(): com.example.callog.domain.repository.PersonRepository
+        fun syncContactsDeltaUseCase(): com.example.callog.domain.usecase.SyncContactsDeltaUseCase
         fun personDao(): com.example.callog.data.local.dao.PersonDao
         fun leadDao(): com.example.callog.data.local.dao.LeadDao
         fun leadMasterDao(): com.example.callog.data.local.dao.LeadMasterDao
         fun leadStageDao(): com.example.callog.data.local.dao.LeadStageDao
         fun leadStatusDao(): com.example.callog.data.local.dao.LeadStatusDao
         fun contactRingtoneSyncManager(): com.example.callog.data.provider.ContactRingtoneSyncManager
+        fun presetDao(): com.example.callog.data.local.dao.PresetDao
+        fun recordingLogDao(): com.example.callog.data.local.dao.RecordingLogDao
     }
 
     override suspend fun doWork(): Result {
@@ -73,12 +76,16 @@ class SyncWorker(
         val supabaseService = entryPoint.supabaseService()
         val simManager = entryPoint.simManager()
         val personRepository = entryPoint.personRepository()
+        val syncContactsDeltaUseCase = entryPoint.syncContactsDeltaUseCase()
         val personDao = entryPoint.personDao()
         val leadDao = entryPoint.leadDao()
         val leadMasterDao = entryPoint.leadMasterDao()
         val leadStageDao = entryPoint.leadStageDao()
         val leadStatusDao = entryPoint.leadStatusDao()
         val contactRingtoneSyncManager = entryPoint.contactRingtoneSyncManager()
+        val recordingLogDao = entryPoint.recordingLogDao()
+
+        var shouldRetry = false
 
         // Start new logger session
         val syncId = DeveloperLogger.startNewSession()
@@ -116,10 +123,22 @@ class SyncWorker(
                 DeveloperLogger.info("IDENTITY_SYNC_STARTED", "Resolving contacts to Person canonical identity and syncing to Supabase", network = network)
                 setProgress(workDataOf("progress" to "Resolving contact identities with Supabase...", "stage" to "RESOLVING_IDENTITIES"))
 
-                // 1. FIRST: Download latest global contacts from Supabase into local Room database
-                // This ensures this device knows all canonical Person IDs and phone numbers registered by other devices
-                DeveloperLogger.info("GLOBAL_CONTACTS_SYNC", "Downloading latest global contacts from Supabase into local Room database", network = network)
-                personRepository.syncGlobalContactsFromSupabase()
+                // 1. FIRST: Download latest global contacts delta from Supabase into local Room database
+                // Keyset pagination + compound cursor (updated_at, id) + tombstone handling
+                DeveloperLogger.info("GLOBAL_CONTACTS_SYNC", "Downloading latest global contacts delta from Supabase into local Room database", network = network)
+                val initialDeltaState = syncContactsDeltaUseCase(forceFull = false)
+                when (initialDeltaState) {
+                    is com.example.callog.domain.model.ContactSyncState.Success -> {
+                        DeveloperLogger.success("GLOBAL_CONTACTS_SYNC", "Delta sync completed: ${initialDeltaState.syncedCount} contacts synced, ${initialDeltaState.deletedCount} tombstones purged.", network = network)
+                    }
+                    is com.example.callog.domain.model.ContactSyncState.Failed -> {
+                        DeveloperLogger.error("GLOBAL_CONTACTS_SYNC_FAILED", "Delta sync failed: ${initialDeltaState.error.message} (retryable=${initialDeltaState.retryable})", network = network)
+                        if (initialDeltaState.retryable) {
+                            shouldRetry = true
+                        }
+                    }
+                    else -> {}
+                }
 
                 // 2. Scan and resolve local device contacts against refreshed Room cache and Supabase RPC
                 personRepository.syncContactsFromDevice()
@@ -193,9 +212,11 @@ class SyncWorker(
                     }
                 }
 
-                // 4. Download latest global contacts and leads from Supabase into Room cache
-                DeveloperLogger.info("GLOBAL_CONTACTS_SYNC", "Downloading latest global contacts from Supabase into local Room database", network = network)
-                personRepository.syncGlobalContactsFromSupabase()
+                // 7. Follow-up incremental delta sync pass to catch records newly committed by other devices
+                val followUpDeltaState = syncContactsDeltaUseCase(forceFull = false)
+                if (followUpDeltaState is com.example.callog.domain.model.ContactSyncState.Success) {
+                    DeveloperLogger.info("GLOBAL_CONTACTS_DELTA_FOLLOWUP", "Follow-up delta sync completed with ${followUpDeltaState.syncedCount} new/updated contacts.", network = network)
+                }
             } catch (e: Exception) {
                 DeveloperLogger.error("IDENTITY_SYNC_FAILED", "Exception during Person identity sync: ${e.message}", exception = e, network = network)
             }
@@ -369,7 +390,7 @@ class SyncWorker(
             if (pendingCalls.isEmpty()) {
                 DeveloperLogger.success("SYNC_COMPLETED", "All records up to date. Sync completed successfully.", network = network)
                 setProgress(workDataOf("progress" to "Sync completed. All records up to date.", "stage" to "COMPLETED"))
-                runLogsMaintenance(syncLogDao)
+                runLogsMaintenance(syncLogDao, recordingLogDao)
                 return Result.success()
             }
 
@@ -483,7 +504,11 @@ class SyncWorker(
             DeveloperLogger.success("SYNC_COMPLETED", "Background sync completed. Uploaded: $successCount, Failed: $failCount, Duration: ${totalDuration}ms", durationMs = totalDuration, network = network)
             val completionStage = if (failCount > 0 && successCount > 0) "PARTIALLY_COMPLETED" else if (failCount > 0) "FAILED" else "COMPLETED"
             setProgress(workDataOf("progress" to "Sync finished: $successCount synced, $failCount failed", "stage" to completionStage))
-            runLogsMaintenance(syncLogDao)
+            runLogsMaintenance(syncLogDao, recordingLogDao)
+            if (shouldRetry) {
+                DeveloperLogger.warning("SYNC_WORKER_RETRY", "Sync finished with retryable contact delta sync failure. Requesting WorkManager retry.", network = network)
+                return Result.retry()
+            }
             return Result.success()
 
         } catch (e: Exception) {
@@ -492,11 +517,16 @@ class SyncWorker(
         }
     }
 
-    private suspend fun runLogsMaintenance(syncLogDao: SyncLogDao) {
+    private suspend fun runLogsMaintenance(
+        syncLogDao: SyncLogDao,
+        recordingLogDao: com.example.callog.data.local.dao.RecordingLogDao
+    ) {
         try {
             val cutoff = System.currentTimeMillis() - (7L * 24 * 60 * 60 * 1000) // 7 days
             syncLogDao.deleteLogsOlderThan(cutoff)
-            syncLogDao.trimLogs(300)
+            syncLogDao.trimLogs(150)
+            recordingLogDao.deleteLogsOlderThan(cutoff)
+            recordingLogDao.trimLogs(200)
         } catch (e: Exception) {
             Log.e(TAG, "Failed running log cleanup maintenance", e)
         }

@@ -189,38 +189,6 @@ class PresetRepositoryImpl @Inject constructor(
     }
 
     private suspend fun ensureDefaultPresetsInternal() {
-        val devId = "preset_dev_default"
-        val devPreset = AppPreset(
-            id = devId,
-            name = "Development",
-            environment = PresetEnvironment.DEVELOPMENT,
-            description = "Default local sandbox with debug tools and test backend",
-            configuration = PresetConfiguration(
-                supabaseUrl = SupabaseDefaults.DEV_URL,
-                firebaseProjectId = FirebaseDefaults.DEV_CONFIG.projectId,
-                firebaseAppId = FirebaseDefaults.DEV_CONFIG.appId,
-                storageBucket = FirebaseDefaults.DEV_CONFIG.storageBucket,
-                gcmSenderId = FirebaseDefaults.DEV_CONFIG.gcmSenderId,
-                databaseUrl = FirebaseDefaults.DEV_CONFIG.databaseUrl,
-                firebaseDatabaseId = FirebaseDefaults.DEV_CONFIG.databaseId,
-                apiBaseUrl = "https://dev-api.callog.internal",
-                features = mapOf(
-                    PresetConfiguration.FEATURE_DEV_DIAGNOSTICS to true,
-                    PresetConfiguration.FEATURE_CALL_SIMULATOR to true,
-                    PresetConfiguration.FEATURE_DEBUG_LOGGING to true,
-                    PresetConfiguration.FEATURE_EXPERIMENTAL_CALL_UI to true,
-                    PresetConfiguration.FEATURE_FAKE_RECORDINGS to true,
-                    PresetConfiguration.FEATURE_NETWORK_INSPECTOR to true
-                )
-            ),
-            isActive = true
-        )
-        val devSecrets = PresetSecrets(
-            supabaseAnonKey = SupabaseDefaults.DEV_ANON_KEY,
-            firebaseApiKey = FirebaseDefaults.DEV_CONFIG.apiKey,
-            apiKey = "dev_api_key_sample"
-        )
-
         val prodId = "preset_prod_default"
         val prodPreset = AppPreset(
             id = prodId,
@@ -245,7 +213,7 @@ class PresetRepositoryImpl @Inject constructor(
                     PresetConfiguration.FEATURE_NETWORK_INSPECTOR to false
                 )
             ),
-            isActive = false
+            isActive = true
         )
         val prodSecrets = PresetSecrets(
             supabaseAnonKey = SupabaseDefaults.PROD_ANON_KEY,
@@ -253,20 +221,52 @@ class PresetRepositoryImpl @Inject constructor(
             apiKey = ""
         )
 
+        val devId = "preset_dev_default"
+        val devPreset = AppPreset(
+            id = devId,
+            name = "Development",
+            environment = PresetEnvironment.DEVELOPMENT,
+            description = "Secondary local sandbox with debug tools and test backend",
+            configuration = PresetConfiguration(
+                supabaseUrl = SupabaseDefaults.DEV_URL,
+                firebaseProjectId = FirebaseDefaults.DEV_CONFIG.projectId,
+                firebaseAppId = FirebaseDefaults.DEV_CONFIG.appId,
+                storageBucket = FirebaseDefaults.DEV_CONFIG.storageBucket,
+                gcmSenderId = FirebaseDefaults.DEV_CONFIG.gcmSenderId,
+                databaseUrl = FirebaseDefaults.DEV_CONFIG.databaseUrl,
+                firebaseDatabaseId = FirebaseDefaults.DEV_CONFIG.databaseId,
+                apiBaseUrl = "https://dev-api.callog.internal",
+                features = mapOf(
+                    PresetConfiguration.FEATURE_DEV_DIAGNOSTICS to true,
+                    PresetConfiguration.FEATURE_CALL_SIMULATOR to true,
+                    PresetConfiguration.FEATURE_DEBUG_LOGGING to true,
+                    PresetConfiguration.FEATURE_EXPERIMENTAL_CALL_UI to true,
+                    PresetConfiguration.FEATURE_FAKE_RECORDINGS to true,
+                    PresetConfiguration.FEATURE_NETWORK_INSPECTOR to true
+                )
+            ),
+            isActive = false
+        )
+        val devSecrets = PresetSecrets(
+            supabaseAnonKey = SupabaseDefaults.DEV_ANON_KEY,
+            firebaseApiKey = FirebaseDefaults.DEV_CONFIG.apiKey,
+            apiKey = "dev_api_key_sample"
+        )
+
         if (presetDao.getCount() == 0) {
-            Log.i(TAG, "Seeding default environment presets...")
+            Log.i(TAG, "Seeding default environment presets with Production as default...")
 
             presetDao.insertAll(
                 listOf(
-                    PresetEntity.fromDomain(devPreset, json),
-                    PresetEntity.fromDomain(prodPreset, json)
+                    PresetEntity.fromDomain(prodPreset, json),
+                    PresetEntity.fromDomain(devPreset, json)
                 )
             )
 
-            secretStore.saveSecrets(devId, devSecrets)
             secretStore.saveSecrets(prodId, prodSecrets)
+            secretStore.saveSecrets(devId, devSecrets)
 
-            Log.i(TAG, "Default environment presets seeded successfully.")
+            Log.i(TAG, "Default environment presets seeded successfully (Production active).")
         } else {
             // Self-heal existing default presets if they contain obsolete credentials
             val existingDevEntity = presetDao.getPresetById(devId)
@@ -317,11 +317,14 @@ class PresetRepositoryImpl @Inject constructor(
                 Log.i(TAG, "Restored default secrets for preset_dev_default.")
             }
 
-            // Ensure Development is the active preset if no preset is active or if dev was active pointing to obsolete host
+            // Ensure Production is the active preset if no preset is active, or migrate if Dev was active by legacy default
             val currentActive = presetDao.getActivePreset()
-            if (currentActive == null || (currentActive.id == devId && currentActive.supabaseUrl?.contains("qizrtmvgcwxuycbpkeua") == true)) {
-                presetDao.setActivePreset(devId)
-                Log.i(TAG, "Defaulted active preset to Development (preset_dev_default).")
+            val hasMigratedToProd = secretStore.getSecrets("system_migration")?.extraSecrets?.get("migrated_to_prod_default") == "true"
+            if (currentActive == null || (!hasMigratedToProd && currentActive.id == devId)) {
+                presetDao.setActivePreset(prodId)
+                val migrationSecrets = PresetSecrets(extraSecrets = mapOf("migrated_to_prod_default" to "true"))
+                secretStore.saveSecrets("system_migration", migrationSecrets)
+                Log.i(TAG, "Defaulted active preset to Production (preset_prod_default). Dev is now secondary.")
             }
         }
     }

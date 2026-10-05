@@ -87,6 +87,16 @@ class ContactRingtoneSyncManager @Inject constructor(
     }
 
     /**
+     * Extracts clean numeric phone digits from leadMobile Double without scientific notation or truncation.
+     */
+    fun extractCleanPhoneNumber(mobile: Double?): String? {
+        if (mobile == null || mobile <= 0.0) return null
+        val formatted = "%.0f".format(java.util.Locale.US, mobile)
+        val digits = formatted.filter { it.isDigit() }
+        return digits.ifBlank { null }
+    }
+
+    /**
      * Proactively syncs a list of CRM leads to Android ContactsContract with their respective custom ringtones.
      */
     suspend fun syncAllLeadsToContacts(leads: List<LeadMasterEntity>) = withContext(Dispatchers.IO) {
@@ -102,18 +112,19 @@ class ContactRingtoneSyncManager @Inject constructor(
         var insertedCount = 0
 
         for (lead in leads) {
-            val phoneStr = lead.leadMobile?.toLong()?.toString()?.trim() ?: continue
-            if (phoneStr.isBlank()) continue
+            val phoneStr = extractCleanPhoneNumber(lead.leadMobile) ?: continue
 
             try {
                 val leadStatus = resolveLeadStatus(lead.fkLeadStatus, lead.fkLeadStage)
                 val ringtoneUri = mediaStoreRingtoneExporter.getExportedRingtoneUri(leadStatus)
 
-                val existingContactId = getExistingContactId(phoneStr)
-                if (existingContactId != null) {
-                    // Update existing contact's ringtone
-                    updateContactRingtone(existingContactId, ringtoneUri)
-                    updatedCount++
+                val existingContact = getExistingContact(phoneStr)
+                if (existingContact != null) {
+                    // Update existing contact's ringtone if null or outdated (Defect D2)
+                    if (existingContact.currentRingtone != ringtoneUri.toString()) {
+                        updateContactRingtone(existingContact.contactId, ringtoneUri)
+                        updatedCount++
+                    }
                 } else {
                     // Insert new CRM contact with custom ringtone
                     val displayName = lead.leadName?.ifBlank { null } ?: "Lead #${lead.id}"
@@ -139,14 +150,16 @@ class ContactRingtoneSyncManager @Inject constructor(
             return@withContext null
         }
 
-        val phoneStr = lead.leadMobile?.toLong()?.toString()?.trim() ?: return@withContext null
+        val phoneStr = extractCleanPhoneNumber(lead.leadMobile) ?: return@withContext null
         val leadStatus = resolveLeadStatus(lead.fkLeadStatus, lead.fkLeadStage)
         val ringtoneUri = mediaStoreRingtoneExporter.getExportedRingtoneUri(leadStatus)
 
         try {
-            val existingContactId = getExistingContactId(phoneStr)
-            if (existingContactId != null) {
-                updateContactRingtone(existingContactId, ringtoneUri)
+            val existingContact = getExistingContact(phoneStr)
+            if (existingContact != null) {
+                if (existingContact.currentRingtone != ringtoneUri.toString()) {
+                    updateContactRingtone(existingContact.contactId, ringtoneUri)
+                }
             } else {
                 val displayName = lead.leadName?.ifBlank { null } ?: "Lead #${lead.id}"
                 insertCrmContact(displayName, phoneStr, ringtoneUri)
@@ -159,21 +172,33 @@ class ContactRingtoneSyncManager @Inject constructor(
         }
     }
 
-    private fun getExistingContactId(phoneNumber: String): Long? {
+    private data class ContactRingtoneInfo(val contactId: Long, val currentRingtone: String?)
+
+    private fun getExistingContact(phoneNumber: String): ContactRingtoneInfo? {
         val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phoneNumber))
-        val projection = arrayOf(ContactsContract.PhoneLookup._ID)
+        val projection = arrayOf(
+            ContactsContract.PhoneLookup._ID,
+            ContactsContract.PhoneLookup.CUSTOM_RINGTONE
+        )
 
         return try {
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val idIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup._ID)
-                    if (idIdx != -1) cursor.getLong(idIdx) else null
+                    val ringtoneIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.CUSTOM_RINGTONE)
+                    if (idIdx != -1) {
+                        val id = cursor.getLong(idIdx)
+                        val ringtone = if (ringtoneIdx != -1) cursor.getString(ringtoneIdx) else null
+                        ContactRingtoneInfo(id, ringtone)
+                    } else null
                 } else null
             }
         } catch (e: Exception) {
             null
         }
     }
+
+    private fun getExistingContactId(phoneNumber: String): Long? = getExistingContact(phoneNumber)?.contactId
 
     private fun updateContactRingtone(contactId: Long, ringtoneUri: Uri) {
         val contactUri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)

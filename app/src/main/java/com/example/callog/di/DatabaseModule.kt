@@ -560,6 +560,158 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_25_26 = object : Migration(25, 26) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            try {
+                // 1. Map duplicate personIds to canonical winner personId (the lowest/oldest personId per normalizedNumber)
+                db.execSQL("""
+                    CREATE TEMP TABLE IF NOT EXISTS _person_merge_map AS
+                    SELECT 
+                        pn.personId AS old_person_id,
+                        canonical.winner_person_id
+                    FROM phone_numbers pn
+                    JOIN (
+                        SELECT normalizedNumber, MIN(personId) AS winner_person_id
+                        FROM phone_numbers
+                        WHERE normalizedNumber IS NOT NULL AND normalizedNumber != ''
+                        GROUP BY normalizedNumber
+                    ) canonical ON pn.normalizedNumber = canonical.normalizedNumber
+                    WHERE pn.personId != canonical.winner_person_id
+                """.trimIndent())
+
+                // 2. Safe handle unique-constrained tables (leads, conversations) before updating
+                db.execSQL("""
+                    DELETE FROM leads
+                    WHERE personId IN (
+                        SELECT m.old_person_id 
+                        FROM _person_merge_map m
+                        JOIN leads l_winner ON l_winner.personId = m.winner_person_id
+                    )
+                """.trimIndent())
+
+                db.execSQL("""
+                    DELETE FROM conversations
+                    WHERE personId IN (
+                        SELECT m.old_person_id 
+                        FROM _person_merge_map m
+                        JOIN conversations c_winner ON c_winner.personId = m.winner_person_id
+                    )
+                """.trimIndent())
+
+                // 3. Reassign foreign keys to the winner personId
+                db.execSQL("""
+                    UPDATE contact_aliases
+                    SET personId = (
+                        SELECT m.winner_person_id 
+                        FROM _person_merge_map m 
+                        WHERE m.old_person_id = contact_aliases.personId
+                    )
+                    WHERE personId IN (SELECT old_person_id FROM _person_merge_map)
+                """.trimIndent())
+
+                db.execSQL("""
+                    UPDATE sales_calls
+                    SET personId = (
+                        SELECT m.winner_person_id 
+                        FROM _person_merge_map m 
+                        WHERE m.old_person_id = sales_calls.personId
+                    )
+                    WHERE personId IN (SELECT old_person_id FROM _person_merge_map)
+                """.trimIndent())
+
+                db.execSQL("""
+                    UPDATE calls_research
+                    SET personId = (
+                        SELECT m.winner_person_id 
+                        FROM _person_merge_map m 
+                        WHERE m.old_person_id = calls_research.personId
+                    )
+                    WHERE personId IN (SELECT old_person_id FROM _person_merge_map)
+                """.trimIndent())
+
+                db.execSQL("""
+                    UPDATE leads
+                    SET personId = (
+                        SELECT m.winner_person_id 
+                        FROM _person_merge_map m 
+                        WHERE m.old_person_id = leads.personId
+                    )
+                    WHERE personId IN (SELECT old_person_id FROM _person_merge_map)
+                """.trimIndent())
+
+                db.execSQL("""
+                    UPDATE conversations
+                    SET personId = (
+                        SELECT m.winner_person_id 
+                        FROM _person_merge_map m 
+                        WHERE m.old_person_id = conversations.personId
+                    )
+                    WHERE personId IN (SELECT old_person_id FROM _person_merge_map)
+                """.trimIndent())
+
+                // 4. Delete duplicate phone numbers, keeping only the primary/first record per normalizedNumber
+                db.execSQL("""
+                    DELETE FROM phone_numbers
+                    WHERE id NOT IN (
+                        SELECT MIN(id)
+                        FROM phone_numbers
+                        GROUP BY normalizedNumber
+                    )
+                """.trimIndent())
+
+                // 5. Delete orphaned duplicate people who were merged away
+                db.execSQL("""
+                    DELETE FROM people
+                    WHERE id IN (SELECT old_person_id FROM _person_merge_map)
+                """.trimIndent())
+
+                db.execSQL("DROP TABLE IF EXISTS _person_merge_map")
+
+                // 6. Drop old index and recreate as UNIQUE
+                db.execSQL("DROP INDEX IF EXISTS `index_phone_numbers_normalizedNumber`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_phone_numbers_normalizedNumber` ON `phone_numbers` (`normalizedNumber`)")
+                android.util.Log.i("DatabaseModule", "Successfully applied MIGRATION_25_26: Phone numbers deduplicated and unique index created.")
+            } catch (e: Exception) {
+                android.util.Log.e("DatabaseModule", "Failed to migrate database to v26", e)
+            }
+        }
+    }
+
+    private val MIGRATION_26_27 = object : Migration(26, 27) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            try {
+                // 1. Create sync_cursors table for delta sync checkpoints
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `sync_cursors` (
+                        `entityType` TEXT NOT NULL,
+                        `lastUpdatedAt` INTEGER NOT NULL,
+                        `lastId` TEXT NOT NULL,
+                        `serverTimestamp` INTEGER NOT NULL,
+                        `lastSyncCompletedAt` INTEGER NOT NULL,
+                        `requiresFullSync` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`entityType`)
+                    )
+                """.trimIndent())
+
+                // 2. Add deletedAt and indexes to people
+                db.execSQL("ALTER TABLE `people` ADD COLUMN `deletedAt` INTEGER DEFAULT NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_people_updatedAt` ON `people` (`updatedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_people_deletedAt` ON `people` (`deletedAt`)")
+
+                // 3. Add updatedAt and deletedAt to phone_numbers
+                db.execSQL("ALTER TABLE `phone_numbers` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `phone_numbers` ADD COLUMN `deletedAt` INTEGER DEFAULT NULL")
+
+                // 4. Add updatedAt and deletedAt to contact_aliases
+                db.execSQL("ALTER TABLE `contact_aliases` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `contact_aliases` ADD COLUMN `deletedAt` INTEGER DEFAULT NULL")
+                android.util.Log.i("DatabaseModule", "Successfully applied MIGRATION_26_27: sync_cursors created and tombstone metadata added.")
+            } catch (e: Exception) {
+                android.util.Log.e("DatabaseModule", "Failed to migrate database to v27", e)
+            }
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(
@@ -582,7 +734,9 @@ object DatabaseModule {
             MIGRATION_21_22,
             MIGRATION_22_23,
             MIGRATION_23_24,
-            MIGRATION_24_25
+            MIGRATION_24_25,
+            MIGRATION_25_26,
+            MIGRATION_26_27
         )
          .fallbackToDestructiveMigration()
          .build()

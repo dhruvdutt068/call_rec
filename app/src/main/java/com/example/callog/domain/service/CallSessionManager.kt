@@ -326,13 +326,13 @@ class CallSessionManager @Inject constructor(
                     ))
                 }
 
-                val isDeviceHandlingRingtone = contactRingtoneSyncManager?.isContactAlreadyInDevice(rawNumber) ?: false
+                val shouldPlay = shouldPlayInAppRingtone(callId)
                 val currentSession = _sessionsMap.value[callId]
                 if (currentSession?.state == CallState.RINGING) {
-                    if (!isDeviceHandlingRingtone) {
+                    if (shouldPlay) {
                         ringtoneController.startRingtone(callId, person, lead)
                     } else {
-                        DeveloperLogger.info("RINGTONE_NATIVE_DELEGATED", "Contact already exists in device contacts. Native Samsung dialer handling ringer.")
+                        DeveloperLogger.info("RINGTONE_DELEGATED_TO_OEM", "Companion mode: Native OEM dialer handling contact ringtone for $rawNumber.")
                     }
                     notificationManager.showIncomingCallNotification(currentSession)
                 } else if (currentSession?.state == CallState.ACTIVE) {
@@ -392,13 +392,14 @@ class CallSessionManager @Inject constructor(
                         ))
                     }
 
+                    val shouldPlay = shouldPlayInAppRingtone(callId)
                     val currentSession = _sessionsMap.value[callId]
                     if (currentSession?.state == CallState.RINGING) {
-                        if (!isDeviceHandlingRingtone) {
+                        if (shouldPlay) {
                             val token = ringtoneController.nextGenerationToken()
                             ringtoneController.startRingtone(callId, syntheticPerson, syntheticLead, expectedToken = token)
                         } else {
-                            DeveloperLogger.info("RINGTONE_NATIVE_DELEGATED", "CRM contact already in device contacts. Native Samsung dialer handling ringer.")
+                            DeveloperLogger.info("RINGTONE_DELEGATED_TO_OEM", "Companion mode: Suppressing in-app ringtone for live lead call $rawNumber to avoid dual-ringing.")
                         }
                         notificationManager.showIncomingCallNotification(currentSession)
                     }
@@ -407,15 +408,18 @@ class CallSessionManager @Inject constructor(
                     scope.launch {
                         contactRingtoneSyncManager?.insertOrUpdateSingleLead(leadMasterEntity)
                     }
-                } else if (contactRingtoneSyncManager == null) {
-                    if (isRinging) {
-                        val currentSession = _sessionsMap.value[callId]
-                        if (currentSession?.state == CallState.RINGING) {
-                            ringtoneController.startRingtone(callId, null, null)
-                        }
-                    }
                 } else {
-                    DeveloperLogger.info("UNKNOWN_CALLER_NON_CRM", "Caller $rawNumber is not a CRM lead. Native Samsung dialer playing default tone.")
+                    val shouldPlay = shouldPlayInAppRingtone(callId)
+                    if (shouldPlay) {
+                        if (isRinging) {
+                            val currentSession = _sessionsMap.value[callId]
+                            if (currentSession?.state == CallState.RINGING) {
+                                ringtoneController.startRingtone(callId, null, null)
+                            }
+                        }
+                    } else {
+                        DeveloperLogger.info("RINGTONE_DELEGATED_TO_OEM", "Caller $rawNumber is not a CRM lead. Native OEM dialer playing default tone.")
+                    }
                 }
 
                 // Query Android Contacts for system caller name
@@ -467,7 +471,8 @@ class CallSessionManager @Inject constructor(
                 val existing = current[callId] ?: return@updateSessionsMap current
                 current + (callId to existing.copy(crmResolutionState = CrmResolutionState.FAILED))
             }
-            if (isRinging) {
+            val shouldPlay = shouldPlayInAppRingtone(callId)
+            if (isRinging && shouldPlay) {
                 val currentSession = _sessionsMap.value[callId]
                 if (currentSession?.state == CallState.RINGING) {
                     ringtoneController.startRingtone(callId, null, null)
@@ -515,6 +520,12 @@ class CallSessionManager @Inject constructor(
         startTickerIfNeeded()
     }
 
+    private fun shouldPlayInAppRingtone(callId: String): Boolean {
+        val isDefault = dialerRoleManager.isRoleHeld()
+        val isSimulated = callId.startsWith("sim_")
+        return isDefault || isSimulated
+    }
+
     private fun handleStateChange(callId: String, state: CallState) {
         val session = _sessionsMap.value[callId]
         val isSimulated = callId.startsWith("sim_")
@@ -523,20 +534,32 @@ class CallSessionManager @Inject constructor(
                 if (session != null) {
                     notificationManager.showIncomingCallNotification(session)
                 }
-                val inDevice = contactRingtoneSyncManager?.isContactAlreadyInDevice(session?.phoneNumber ?: "") ?: false
-                if (session?.personId != null) {
-                    scope.launch {
-                        val person = personRepository.getPersonById(session.personId)
-                        val lead = person?.let { leadRepository.getLeadForPerson(it.id) }
-                        if (_sessionsMap.value[callId]?.state == CallState.RINGING) {
-                            if (!inDevice) {
+                val shouldPlay = shouldPlayInAppRingtone(callId)
+                val hasActiveCall = _sessionsMap.value.values.any { it.callId != callId && it.state == CallState.ACTIVE }
+
+                if (hasActiveCall) {
+                    DeveloperLogger.info("CALL_WAITING_ALERT", "Active call present for incoming call $callId. Delegating to call waiting tone.")
+                    if (shouldPlay) {
+                        ringtoneController.startRingtone(callId, null, null)
+                    }
+                } else if (shouldPlay) {
+                    if (session?.personId != null) {
+                        scope.launch {
+                            val person = personRepository.getPersonById(session.personId)
+                            val lead = person?.let { leadRepository.getLeadForPerson(it.id) }
+                            if (_sessionsMap.value[callId]?.state == CallState.RINGING) {
                                 ringtoneController.startRingtone(callId, person, lead)
-                            } else {
-                                DeveloperLogger.info("RINGTONE_NATIVE_DELEGATED", "Contact already in device contacts. Delegating ring to Samsung dialer.")
                             }
                         }
+                    } else {
+                        // Cold-start latency optimization (Bug C4): Start default ringer immediately
+                        ringtoneController.startRingtone(callId, null, null)
                     }
-                } else if (!crmResolutionJobs.containsKey(callId)) {
+                } else {
+                    DeveloperLogger.info("RINGTONE_DELEGATED_TO_OEM", "Callog is not default dialer. Suppressing in-app audio for live call $callId to avoid dual-ringing.")
+                }
+
+                if (session?.personId == null && !crmResolutionJobs.containsKey(callId)) {
                     val job = scope.launch {
                         resolvePersonAndLead(
                             callId = callId,

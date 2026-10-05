@@ -508,6 +508,41 @@ class FakePersonDaoForCallTest : PersonDao {
         aliases.clear()
         aliases.addAll(updated)
     }
+
+    override suspend fun getDuplicatePhonePeopleCount(): Int = 0
+    override suspend fun purgeDuplicatePhoneNumbers() {}
+    override suspend fun cleanupOrphanedPeople(): Int = 0
+
+    private val syncCursors = mutableMapOf<String, com.example.callog.data.local.entity.SyncCursorEntity>()
+
+    override suspend fun softDeletePerson(id: String, deletedAt: Long, updatedAt: Long) {
+        val p = people.find { it.id == id }
+        if (p != null) {
+            insertPerson(p.copy(deletedAt = deletedAt, updatedAt = updatedAt))
+        }
+    }
+
+    override suspend fun getSyncCursor(entityType: String): com.example.callog.data.local.entity.SyncCursorEntity? = syncCursors[entityType]
+
+    override suspend fun saveSyncCursor(cursor: com.example.callog.data.local.entity.SyncCursorEntity) {
+        syncCursors[cursor.entityType] = cursor
+    }
+
+    override suspend fun clearSyncCursor(entityType: String) {
+        syncCursors.remove(entityType)
+    }
+
+    override suspend fun clearAllSyncedPeople() {
+        people.removeAll { it.syncStatus == "SYNCED" }
+    }
+
+    override suspend fun clearAllSyncedPhoneNumbers() {
+        phoneNumbers.removeAll { it.syncStatus == "SYNCED" }
+    }
+
+    override suspend fun clearAllSyncedAliases() {
+        aliases.removeAll { it.syncStatus == "SYNCED" }
+    }
 }
 
 class FakeCallDaoForTest : CallDao {

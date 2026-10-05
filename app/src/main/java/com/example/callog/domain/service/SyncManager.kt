@@ -10,5 +10,6 @@ interface SyncManager {
     fun stopSync()
     fun schedulePeriodicSync(intervalMinutes: Long = 15)
     fun cancelPeriodicSync()
+    fun cancelAllSync()
     suspend fun forceResetAndSync()
 }
