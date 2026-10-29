@@ -173,6 +173,41 @@ class ContactsProvider @Inject constructor(
         }
     }
 
+    /**
+     * Looks up a per-contact custom ringtone URI from Android ContactsContract
+     * (ContactsContract.PhoneLookup.CUSTOM_RINGTONE) by phone number.
+     */
+    fun lookupCustomRingtoneByNumber(phoneNumber: String): android.net.Uri? {
+        if (phoneNumber.isBlank()) return null
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
+
+        val uri = android.net.Uri.withAppendedPath(
+            ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+            android.net.Uri.encode(phoneNumber)
+        )
+        val projection = arrayOf(
+            ContactsContract.PhoneLookup.CUSTOM_RINGTONE
+        )
+
+        return try {
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val ringtoneIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.CUSTOM_RINGTONE)
+                    val ringtoneStr = if (ringtoneIdx != -1) cursor.getString(ringtoneIdx) else null
+                    if (!ringtoneStr.isNullOrBlank()) android.net.Uri.parse(ringtoneStr) else null
+                } else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private data class TempContact(
         val contactId: String,
         val name: String,

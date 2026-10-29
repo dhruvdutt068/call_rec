@@ -59,3 +59,18 @@ keystore.properties
 *.p12
 *.pfx
 key.properties
+
+# CSV files & data exports
+*.csv
+supabase_export/
+
+# Scratch directory
+scratch/
+
+# Temporary / generated / unwanted Markdown files
+CUSTOM_RINGTONE_MIGRATION_SUMMARY.md
+PROJECT_ANALYSIS.md
+*_SUMMARY.md
+*_ANALYSIS.md
+*_REPORT.md
+*_NOTES.md

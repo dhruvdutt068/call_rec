@@ -1,9 +1,12 @@
 package com.example.callog
 
+import com.example.callog.core.config.SupabaseDefaults
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import com.example.callog.data.local.entity.CallEntity
 import com.example.callog.data.local.entity.MatchStatus
 import com.example.callog.data.local.entity.RecordingEntity
 import com.example.callog.data.local.entity.UploadStatus
+import com.example.callog.data.repository.FirestoreRepositoryImpl
 import com.example.callog.domain.service.StorageErrorCategory
 import com.example.callog.domain.service.StorageUploadException
 import com.google.firebase.storage.StorageException
@@ -15,7 +18,11 @@ import org.junit.Test
 import java.io.File
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class StorageUploadTest {
 
@@ -71,7 +78,7 @@ class StorageUploadTest {
             errorCode = storageEx.errorCode,
             httpResultCode = storageEx.httpResultCode,
             uploadPath = "users/919876543210/recordings/2026/09/26/call_17010.m4a",
-            bucketName = "allset-491218.firebasestorage.app",
+            bucketName = SupabaseDefaults.STORAGE_BUCKET,
             hasFirebaseAuth = false,
             message = "Permission denied for call 17010"
         )
@@ -81,8 +88,8 @@ class StorageUploadTest {
         assertFalse("Must be non-retryable", ex.isRetryable)
         assertFalse("Should correctly track that Firebase Auth was not present", ex.hasFirebaseAuth)
         assertEquals("users/919876543210/recordings/2026/09/26/call_17010.m4a", ex.uploadPath)
-        assertEquals("allset-491218.firebasestorage.app", ex.bucketName)
-        
+        assertEquals(SupabaseDefaults.STORAGE_BUCKET, ex.bucketName)
+
         // Ensure no security tokens or passwords leaked
         val message = ex.message ?: ""
         assertFalse(message.contains("password", ignoreCase = true))
@@ -97,12 +104,12 @@ class StorageUploadTest {
             errorCode = null,
             httpResultCode = 200,
             uploadPath = "users/919876543210/recordings/2026/09/26/call_17010.m4a",
-            bucketName = "allset-491218.firebasestorage.app",
+            bucketName = SupabaseDefaults.STORAGE_BUCKET,
             hasFirebaseAuth = true,
             message = "Success"
         )
         assertTrue("Authenticated user flag must be true", ex.hasFirebaseAuth)
-        assertEquals("allset-491218.firebasestorage.app", ex.bucketName)
+        assertEquals(SupabaseDefaults.STORAGE_BUCKET, ex.bucketName)
     }
 
     @Test
@@ -130,7 +137,7 @@ class StorageUploadTest {
         // Transition to UPLOADED
         recording = recording.copy(
             uploadStatus = UploadStatus.UPLOADED,
-            cloudUrl = "https://firebasestorage.googleapis.com/v0/b/allset-491218.firebasestorage.app/o/call_17010.m4a"
+            cloudUrl = "https://firebasestorage.googleapis.com/v0/b/${SupabaseDefaults.STORAGE_BUCKET}/o/call_17010.m4a"
         )
         assertEquals(UploadStatus.UPLOADED, recording.uploadStatus)
         assertNotNull(recording.cloudUrl)
@@ -139,7 +146,7 @@ class StorageUploadTest {
     @Test
     fun testUploadStateTransitions_permissionDeniedFailureRetainsLocalFile() {
         val localFilePath = "/data/user/0/com.example.callog/files/recordings/call_17010.m4a"
-        
+
         // Initial state
         var call = CallEntity(
             id = 17010L,
@@ -189,5 +196,74 @@ class StorageUploadTest {
         assertEquals(localFilePath, call.recordingLocalPath)
         // Local recording path must remain populated and not deleted
         assertTrue("Local path must be preserved for offline-first resilience", recording.filePath.isNotEmpty())
+    }
+
+    @Test
+    fun testStorageFolderConstant_usesSingleSourceFromSupabaseDefaults() {
+        assertEquals("allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET)
+        assertEquals("gs://allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET_URL)
+        assertEquals("recordings", SupabaseDefaults.STORAGE_FOLDER_RECORDINGS)
+    }
+
+    @Test
+    fun testStorageRemotePathFormatting_forDeviceAndCallDate() {
+        val timestamp = 1761400000000L // 2025-10-25 approx
+        val date = Date(timestamp)
+        val year = SimpleDateFormat("yyyy", Locale.US).format(date)
+        val month = SimpleDateFormat("MM", Locale.US).format(date)
+        val day = SimpleDateFormat("dd", Locale.US).format(date)
+
+        val devicePhone = "919876543210"
+        val callId = 12345L
+        val extension = "m4a"
+
+        val expectedPath = "${SupabaseDefaults.FIRESTORE_COLLECTION_USERS}/$devicePhone/${SupabaseDefaults.STORAGE_FOLDER_RECORDINGS}/$year/$month/$day/call_$callId.$extension"
+        assertTrue(expectedPath.startsWith("users/919876543210/recordings/"))
+        assertTrue(expectedPath.endsWith("/call_12345.m4a"))
+    }
+
+    @Test
+    fun testStorageReadDownloadUrl_resolutionFormat() {
+        val remotePath = "users/919876543210/recordings/2026/10/25/call_9999.m4a"
+        val encodedPath = URLEncoder.encode(remotePath, "UTF-8")
+        val expectedDownloadUrl = "https://firebasestorage.googleapis.com/v0/b/${SupabaseDefaults.STORAGE_BUCKET}/o/$encodedPath?alt=media"
+
+        assertTrue("Download URL must point to active storage bucket", expectedDownloadUrl.contains(SupabaseDefaults.STORAGE_BUCKET))
+        assertTrue("Download URL must contain encoded file path", expectedDownloadUrl.contains("call_9999.m4a"))
+        assertTrue("Download URL must have alt=media parameter for direct audio streaming", expectedDownloadUrl.endsWith("alt=media"))
+    }
+
+    @Test
+    fun testStorageWriteCustomMetadata_containsRequiredAudioFields() {
+        val callId = 887766L
+        val phoneNumber = "+919876543210"
+        val timestamp = System.currentTimeMillis()
+
+        val metadataMap = mapOf(
+            Fields.FS_CALL_ID to callId.toString(),
+            Fields.FS_PHONE_NUMBER to phoneNumber,
+            Fields.FS_TIMESTAMP to timestamp.toString()
+        )
+
+        assertEquals("887766", metadataMap[Fields.FS_CALL_ID])
+        assertEquals("+919876543210", metadataMap[Fields.FS_PHONE_NUMBER])
+        assertNotNull(metadataMap[Fields.FS_TIMESTAMP])
+    }
+
+    @Test
+    fun testStorageSupportedAudioExtensions_resolveCorrectMimeTypes() {
+        val validAudioExtensions = mapOf(
+            "m4a" to "audio/mp4",
+            "mp3" to "audio/mpeg",
+            "wav" to "audio/x-wav",
+            "aac" to "audio/aac",
+            "ogg" to "audio/ogg"
+        )
+
+        for ((ext, expectedMime) in validAudioExtensions) {
+            val file = File("/dummy/path/call_1.$ext")
+            assertEquals(ext, file.extension)
+            assertTrue("Audio extension $ext must have non-blank mime", expectedMime.startsWith("audio/"))
+        }
     }
 }

@@ -7,6 +7,7 @@ import com.example.callog.data.local.dao.RecordingLogDao
 import com.example.callog.data.local.entity.CallEntity
 import com.example.callog.data.local.entity.RecordingLogEntity
 import com.example.callog.data.provider.RecordingScanner
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import com.example.callog.data.remote.FirestoreService
 import com.example.callog.domain.repository.RecordingRepository
 import com.google.firebase.Firebase
@@ -431,9 +432,9 @@ class RecordingRepositoryImpl @Inject constructor(
             val firestoreType = FirestoreRepositoryImpl.getFirestoreCallType(call.callType)
             val remoteMetadata = firestoreService.getCallMetadata(cleanNumber, firestoreType, callId.toString())
             if (remoteMetadata != null) {
-                val hasRec = remoteMetadata["hasRecording"] as? Boolean ?: false
-                val remoteRecUrl = remoteMetadata["recordingUrl"] as? String ?: ""
-                val remoteRecPath = remoteMetadata["recordingPath"] as? String ?: ""
+                val hasRec = remoteMetadata[Fields.FS_HAS_RECORDING] as? Boolean ?: false
+                val remoteRecUrl = remoteMetadata[Fields.FS_RECORDING_URL] as? String ?: ""
+                val remoteRecPath = remoteMetadata[Fields.FS_RECORDING_PATH] as? String ?: ""
                 
                 if (hasRec && remoteRecUrl.isNotEmpty() && remoteRecPath.isNotEmpty()) {
                     Log.i(TAG, "Recording already exists in Firestore for call $callId. Skipping upload and reusing: $remoteRecPath")
@@ -536,10 +537,10 @@ class RecordingRepositoryImpl @Inject constructor(
         val firestoreType = FirestoreRepositoryImpl.getFirestoreCallType(call.callType)
         
         val updates = mapOf(
-            "hasRecording" to true,
-            "recordingPath" to cloudPath,
-            "recordingUrl" to downloadUrl,
-            "uploadedAt" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date())
+            Fields.FS_HAS_RECORDING to true,
+            Fields.FS_RECORDING_PATH to cloudPath,
+            Fields.FS_RECORDING_URL to downloadUrl,
+            Fields.FS_UPLOADED_AT to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date())
         )
         return firestoreService.updateCallMetadata(cleanNumber, firestoreType, callId.toString(), updates)
     }
@@ -576,10 +577,10 @@ class RecordingRepositoryImpl @Inject constructor(
             val cleanNumber = FirestoreRepositoryImpl.normalizePhoneNumber(call.number)
             val firestoreType = FirestoreRepositoryImpl.getFirestoreCallType(call.callType)
             val updates = mapOf(
-                "hasRecording" to false,
-                "recordingPath" to "",
-                "recordingUrl" to "",
-                "updatedAt" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date())
+                Fields.FS_HAS_RECORDING to false,
+                Fields.FS_RECORDING_PATH to "",
+                Fields.FS_RECORDING_URL to "",
+                Fields.FS_UPDATED_AT to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date())
             )
             firestoreService.updateCallMetadata(cleanNumber, firestoreType, callId.toString(), updates)
 

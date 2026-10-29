@@ -47,6 +47,12 @@ abstract class AppModule {
     abstract fun bindCrmRepository(
         clientCrmRepositoryImpl: com.example.callog.data.crm.repository.ClientCrmRepositoryImpl
     ): com.example.callog.domain.crm.repository.CrmRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindContactRingtoneRepository(
+        impl: com.example.callog.data.repository.ContactsContractRingtoneRepositoryImpl
+    ): com.example.callog.domain.repository.ContactRingtoneRepository
 }
 
 @dagger.hilt.EntryPoint
@@ -54,4 +60,5 @@ abstract class AppModule {
 interface ContactsDirectoryEntryPoint {
     fun deviceContactsRepository(): com.example.callog.domain.repository.DeviceContactsRepository
     fun personRepository(): com.example.callog.domain.repository.PersonRepository
+    fun contactRingtoneCoordinator(): com.example.callog.domain.coordinator.ContactRingtoneCoordinator
 }

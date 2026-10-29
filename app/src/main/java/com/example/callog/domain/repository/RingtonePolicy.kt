@@ -12,4 +12,10 @@ interface RingtonePolicy {
         person: Person?,
         lead: Lead? = null
     ): Uri
+
+    fun ringtoneFor(
+        person: Person?,
+        lead: Lead? = null,
+        phoneNumber: String? = null
+    ): Uri = ringtoneFor(person, lead)
 }

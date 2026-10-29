@@ -1,5 +1,6 @@
 package com.example.callog.data.crm.model
 
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -9,24 +10,24 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class ClientCallsLogDto(
-    @SerialName("phone_number") val phoneNumber: String,
-    @SerialName("lead_name") val leadName: String? = null,
-    @SerialName("journey_stage") val journeyStage: String? = null,
-    @SerialName("bot_status") val botStatus: String? = null,
-    @SerialName("pause_reason") val pauseReason: String? = null,
-    @SerialName("bhk") val bhk: String? = null,
-    @SerialName("locality") val locality: String? = null,
-    @SerialName("budget_min") val budgetMin: Double? = null,
-    @SerialName("budget_max") val budgetMax: Double? = null,
-    @SerialName("timeline") val timeline: String? = null,
-    @SerialName("purpose") val purpose: String? = null,
-    @SerialName("amenities") val amenities: String? = null,
-    @SerialName("requirements_complete") val requirementsComplete: Boolean? = null,
-    @SerialName("pdf_status") val pdfStatus: String? = null,
-    @SerialName("pdf_sent_at") val pdfSentAt: String? = null,
-    @SerialName("meeting_scheduled_at") val meetingScheduledAt: String? = null,
-    @SerialName("campaign_name") val campaignName: String? = null,
-    @SerialName("broker_name") val brokerName: String? = null,
-    @SerialName("last_message_at") val lastMessageAt: String? = null,
-    @SerialName("last_message_text") val lastMessageText: String? = null
+    @SerialName(Fields.PHONE_NUMBER) val phoneNumber: String,
+    @SerialName(Fields.LEAD_NAME) val leadName: String? = null,
+    @SerialName(Fields.JOURNEY_STAGE) val journeyStage: String? = null,
+    @SerialName(Fields.BOT_STATUS) val botStatus: String? = null,
+    @SerialName(Fields.PAUSE_REASON) val pauseReason: String? = null,
+    @SerialName(Fields.BHK) val bhk: String? = null,
+    @SerialName(Fields.LOCALITY) val locality: String? = null,
+    @SerialName(Fields.BUDGET_MIN) val budgetMin: Double? = null,
+    @SerialName(Fields.BUDGET_MAX) val budgetMax: Double? = null,
+    @SerialName(Fields.TIMELINE) val timeline: String? = null,
+    @SerialName(Fields.PURPOSE) val purpose: String? = null,
+    @SerialName(Fields.AMENITIES) val amenities: String? = null,
+    @SerialName(Fields.REQUIREMENTS_COMPLETE) val requirementsComplete: Boolean? = null,
+    @SerialName(Fields.PDF_STATUS) val pdfStatus: String? = null,
+    @SerialName(Fields.PDF_SENT_AT) val pdfSentAt: String? = null,
+    @SerialName(Fields.MEETING_SCHEDULED_AT) val meetingScheduledAt: String? = null,
+    @SerialName(Fields.CAMPAIGN_NAME) val campaignName: String? = null,
+    @SerialName(Fields.BROKER_NAME) val brokerName: String? = null,
+    @SerialName(Fields.LAST_MESSAGE_AT) val lastMessageAt: String? = null,
+    @SerialName(Fields.LAST_MESSAGE_TEXT) val lastMessageText: String? = null
 )

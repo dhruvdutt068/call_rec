@@ -24,4 +24,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "callog"
 include(":app")
- 
+include(":custCallRIng")
+project(":custCallRIng").projectDir = file("../cust_call/app")
+

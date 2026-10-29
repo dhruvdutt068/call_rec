@@ -325,7 +325,7 @@ class CallSessionManager @Inject constructor(
                 // If currently ringing, update ringtone and notification with resolved CRM metadata
                 val currentSession = _sessionsMap.value[callId]
                 if (currentSession?.state == CallState.RINGING) {
-                    ringtoneController.startRingtone(callId, person, lead)
+                    ringtoneController.startRingtone(callId, person, lead, rawNumber.ifBlank { normalizedNumber })
                     notificationManager.showIncomingCallNotification(currentSession)
                 } else if (currentSession?.state == CallState.ACTIVE) {
                     notificationManager.showActiveCallNotification(currentSession)
@@ -335,7 +335,7 @@ class CallSessionManager @Inject constructor(
                 if (isRinging) {
                     val currentSession = _sessionsMap.value[callId]
                     if (currentSession?.state == CallState.RINGING) {
-                        ringtoneController.startRingtone(callId, null, null)
+                        ringtoneController.startRingtone(callId, null, null, rawNumber.ifBlank { normalizedNumber })
                     }
                 }
 
@@ -391,7 +391,7 @@ class CallSessionManager @Inject constructor(
             if (isRinging) {
                 val currentSession = _sessionsMap.value[callId]
                 if (currentSession?.state == CallState.RINGING) {
-                    ringtoneController.startRingtone(callId, null, null)
+                    ringtoneController.startRingtone(callId, null, null, rawNumber.ifBlank { normalizedNumber })
                 }
             }
         } finally {
@@ -449,7 +449,12 @@ class CallSessionManager @Inject constructor(
                         val person = personRepository.getPersonById(session.personId)
                         val lead = person?.let { leadRepository.getLeadForPerson(it.id) }
                         if (_sessionsMap.value[callId]?.state == CallState.RINGING) {
-                            ringtoneController.startRingtone(callId, person, lead)
+                            ringtoneController.startRingtone(
+                                callId,
+                                person,
+                                lead,
+                                session.phoneNumber.ifBlank { session.normalizedPhoneNumber }
+                            )
                         }
                     }
                 } else if (!crmResolutionJobs.containsKey(callId)) {

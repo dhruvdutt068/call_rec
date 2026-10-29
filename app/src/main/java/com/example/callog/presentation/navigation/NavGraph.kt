@@ -181,9 +181,6 @@ fun NavGraph(
                     onNavigateToDeveloperDashboard = {
                         navController.navigate(Screen.DeveloperDashboard.route)
                     },
-                    onNavigateToEnvironmentPresets = {
-                        navController.navigate(Screen.EnvironmentPresets.route)
-                    },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -197,14 +194,7 @@ fun NavGraph(
                     navController.popBackStack()
                 },
                 onNavigateToLogs = { navController.navigate(Screen.DeveloperLogs.route) },
-                onNavigateToRecordingDiagnostics = { navController.navigate(Screen.RecordingDiagnostics.route) },
-                onNavigateToEnvironmentPresets = { navController.navigate(Screen.EnvironmentPresets.route) }
-            )
-        }
-
-        composable(Screen.EnvironmentPresets.route) {
-            com.example.callog.presentation.screens.developer.EnvironmentPresetScreen(
-                onBackClick = { navController.popBackStack() }
+                onNavigateToRecordingDiagnostics = { navController.navigate(Screen.RecordingDiagnostics.route) }
             )
         }
 

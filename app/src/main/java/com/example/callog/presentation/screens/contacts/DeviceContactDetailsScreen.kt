@@ -1,7 +1,11 @@
 package com.example.callog.presentation.screens.contacts
 
+import android.app.Activity
 import android.content.Intent
+import android.media.RingtoneManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +22,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.callog.domain.coordinator.ContactRingtoneCoordinator
+import com.example.callog.domain.model.ContactOperationResult
 import com.example.callog.domain.model.DeviceContact
 import com.example.callog.domain.model.Person
 import com.example.callog.domain.repository.DeviceContactsRepository
@@ -34,6 +40,7 @@ fun DeviceContactDetailsScreen(
     androidContactId: String,
     deviceContactsRepository: DeviceContactsRepository,
     personRepository: PersonRepository,
+    contactRingtoneCoordinator: ContactRingtoneCoordinator? = null,
     onBackClick: () -> Unit,
     onNavigateToCloudProfile: (personId: String) -> Unit,
     modifier: Modifier = Modifier
@@ -46,6 +53,69 @@ fun DeviceContactDetailsScreen(
     var isLoading by remember { mutableStateOf(true) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
+    var ringtoneTitle by remember { mutableStateOf("System Default") }
+    var currentRingtoneUri by remember { mutableStateOf<String?>(null) }
+    var isRingtoneLoading by remember { mutableStateOf(false) }
+    var pendingRingtoneAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val writeContactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingRingtoneAction?.invoke()
+            pendingRingtoneAction = null
+        } else {
+            pendingRingtoneAction = null
+            android.widget.Toast.makeText(
+                context,
+                "WRITE_CONTACTS permission is required to save custom ringtones.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun applyRingtoneSelection(uriString: String?) {
+        if (contactRingtoneCoordinator == null) return
+        coroutineScope.launch {
+            isRingtoneLoading = true
+            val res = if (uriString != null) {
+                contactRingtoneCoordinator.assignRingtone(androidContactId, uriString)
+            } else {
+                contactRingtoneCoordinator.resetToDefault(androidContactId)
+            }
+            when (res) {
+                is ContactOperationResult.Success -> {
+                    currentRingtoneUri = res.ringtoneUri
+                    ringtoneTitle = contactRingtoneCoordinator.getRingtoneInfo(androidContactId).second
+                    android.widget.Toast.makeText(
+                        context,
+                        if (res.ringtoneUri != null) "Custom ringtone updated: $ringtoneTitle" else "Ringtone reset to default",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                is ContactOperationResult.PermissionRequired -> {
+                    pendingRingtoneAction = { applyRingtoneSelection(uriString) }
+                    writeContactsPermissionLauncher.launch(android.Manifest.permission.WRITE_CONTACTS)
+                }
+                is ContactOperationResult.Error -> {
+                    android.widget.Toast.makeText(
+                        context,
+                        res.message,
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                else -> {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Could not update ringtone: ${res::class.simpleName}",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            isRingtoneLoading = false
+        }
+    }
+
     LaunchedEffect(androidContactId) {
         isLoading = true
         val found = deviceContactsRepository.getContactById(androidContactId)
@@ -56,7 +126,32 @@ fun DeviceContactDetailsScreen(
                 linkedPerson = personRepository.findPersonByNormalizedPhone(primaryNormalized)
             }
         }
+        if (contactRingtoneCoordinator != null) {
+            val (uri, title) = contactRingtoneCoordinator.getRingtoneInfo(androidContactId)
+            currentRingtoneUri = uri
+            ringtoneTitle = title
+        }
         isLoading = false
+    }
+
+    // System Ringtone Picker Launcher
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val pickedUri = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            applyRingtoneSelection(pickedUri?.toString())
+        }
+    }
+
+    // SAF Document Audio Picker Launcher
+    val audioDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            applyRingtoneSelection(pickedUri.toString())
+        }
     }
 
     Scaffold(
@@ -262,21 +357,90 @@ fun DeviceContactDetailsScreen(
                     }
                 }
 
-                // Phone Numbers Section
+                // Custom Ringtone Section
                 item {
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Phone Numbers",
+                        text = "Custom Ringtone",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassyCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "Current: $ringtoneTitle",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (isRingtoneLoading) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                            if (currentRingtoneUri != null) {
+                                                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(currentRingtoneUri))
+                                            }
+                                        }
+                                        ringtonePickerLauncher.launch(intent)
+                                    },
+                                    enabled = !isRingtoneLoading
+                                ) {
+                                    Text("Pick System")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        audioDocLauncher.launch(arrayOf("audio/*"))
+                                    },
+                                    enabled = !isRingtoneLoading
+                                ) {
+                                    Text("Pick Audio File")
+                                }
+                                if (currentRingtoneUri != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            applyRingtoneSelection(null)
+                                        },
+                                        enabled = !isRingtoneLoading
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
-                items(currentContact.phoneNumbers) { phone ->
-                    GlassyCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                // Phone Numbers Section
+                if (currentContact.phoneNumbers.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Phone Numbers",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    items(currentContact.phoneNumbers) { phone ->
+                        GlassyCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${phone.number}"))
+                                context.startActivity(intent)
+                            }
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

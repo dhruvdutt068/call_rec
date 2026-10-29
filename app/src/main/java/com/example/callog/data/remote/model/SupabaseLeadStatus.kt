@@ -1,5 +1,6 @@
 package com.example.callog.data.remote.model
 
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -8,10 +9,10 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class SupabaseLeadStatus(
-    @SerialName("id") val id: Long,
-    @SerialName("name") val name: String,
-    @SerialName("sort_order") val sortOrder: Int = 0,
-    @SerialName("is_active") val isActive: Boolean = true,
-    @SerialName("counts_as_active") val countsAsActive: Boolean = false,
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName(Fields.ID) val id: Long,
+    @SerialName(Fields.NAME) val name: String,
+    @SerialName(Fields.SORT_ORDER) val sortOrder: Int = 0,
+    @SerialName(Fields.IS_ACTIVE) val isActive: Boolean = true,
+    @SerialName(Fields.COUNTS_AS_ACTIVE) val countsAsActive: Boolean = false,
+    @SerialName(Fields.CREATED_AT) val createdAt: String? = null
 )

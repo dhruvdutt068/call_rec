@@ -1,5 +1,6 @@
 package com.example.callog.data.remote.model
 
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -8,11 +9,11 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class SupabaseLeadNote(
-    @SerialName("id") val id: Long? = null,
-    @SerialName("lead_id") val leadId: Long,
-    @SerialName("note_text") val noteText: String,
-    @SerialName("author_name") val authorName: String,
-    @SerialName("author_role") val authorRole: String = "rep",
-    @SerialName("created_at") val createdAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName(Fields.ID) val id: Long? = null,
+    @SerialName(Fields.LEAD_ID) val leadId: Long,
+    @SerialName(Fields.NOTE_TEXT) val noteText: String,
+    @SerialName(Fields.AUTHOR_NAME) val authorName: String,
+    @SerialName(Fields.AUTHOR_ROLE) val authorRole: String = "rep",
+    @SerialName(Fields.CREATED_AT) val createdAt: String? = null,
+    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null
 )

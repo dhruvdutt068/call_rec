@@ -20,7 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.callog.domain.model.FirebaseConfig
 import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
@@ -44,8 +43,8 @@ fun SettingsScreen(
     onDarkThemeChange: (Boolean) -> Unit,
     onNavigateToDeveloperDashboard: () -> Unit,
     onNavigateToRingtoneSettings: (() -> Unit)? = null,
+    onNavigateToCustomContactRingtones: (() -> Unit)? = null,
     onNavigateToRecordingSettings: (() -> Unit)? = null,
-    onNavigateToEnvironmentPresets: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -310,6 +309,49 @@ fun SettingsScreen(
                                 Column {
                                     Text("CRM Ringtone Rules", color = Slate50, fontWeight = FontWeight.SemiBold)
                                     Text("Distinct tones for Hot, Warm & Customer calls", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = Slate400,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (onNavigateToCustomContactRingtones != null) {
+                        HorizontalDivider(color = Slate800)
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onNavigateToCustomContactRingtones() }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Teal500.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LibraryMusic,
+                                        contentDescription = null,
+                                        tint = Teal300,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text("Custom Contact Ringtones", color = Slate50, fontWeight = FontWeight.SemiBold)
+                                    Text("Assign individual ringtones per device contact", color = Slate400, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             Icon(
@@ -796,24 +838,6 @@ fun SettingsScreen(
                             )
                         ) {
                             Text("Open Developer Tools", fontWeight = FontWeight.Bold)
-                        }
-
-                        if (onNavigateToEnvironmentPresets != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.recordDeveloperActivity()
-                                    onNavigateToEnvironmentPresets()
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = Teal300
-                                ),
-                                border = BorderStroke(1.dp, Teal500.copy(alpha = 0.5f))
-                            ) {
-                                Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Manage Environment Presets", fontWeight = FontWeight.SemiBold)
-                            }
                         }
 
                         OutlinedButton(

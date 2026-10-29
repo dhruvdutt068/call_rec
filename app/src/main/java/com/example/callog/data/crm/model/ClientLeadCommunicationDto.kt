@@ -1,5 +1,6 @@
 package com.example.callog.data.crm.model
 
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -8,16 +9,16 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class ClientLeadCommunicationDto(
-    @SerialName("id") val id: Long? = null,
-    @SerialName("phone_number") val phoneNumber: String,
-    @SerialName("lead_name") val leadName: String? = null,
-    @SerialName("communication_type") val communicationType: String = "CALL",
-    @SerialName("call_type") val callType: String,
-    @SerialName("duration") val duration: Int,
-    @SerialName("agent_phone") val agentPhone: String? = null,
-    @SerialName("agent_name") val agentName: String? = null,
-    @SerialName("recording_url") val recordingUrl: String? = null,
-    @SerialName("notes") val notes: String? = null,
-    @SerialName("call_id") val callId: Long? = null,
-    @SerialName("created_at") val createdAt: String
+    @SerialName(Fields.ID) val id: Long? = null,
+    @SerialName(Fields.PHONE_NUMBER) val phoneNumber: String,
+    @SerialName(Fields.LEAD_NAME) val leadName: String? = null,
+    @SerialName(Fields.COMMUNICATION_TYPE) val communicationType: String = "CALL",
+    @SerialName(Fields.CALL_TYPE) val callType: String,
+    @SerialName(Fields.DURATION) val duration: Int,
+    @SerialName(Fields.AGENT_PHONE) val agentPhone: String? = null,
+    @SerialName(Fields.AGENT_NAME) val agentName: String? = null,
+    @SerialName(Fields.RECORDING_URL) val recordingUrl: String? = null,
+    @SerialName(Fields.NOTES) val notes: String? = null,
+    @SerialName(Fields.CALL_ID) val callId: Long? = null,
+    @SerialName(Fields.CREATED_AT) val createdAt: String
 )

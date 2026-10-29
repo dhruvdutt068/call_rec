@@ -468,6 +468,21 @@ fun CrmNav3Container(
                             shape = RoundedCornerShape(12.dp)
                         )
 
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.LibraryMusic, contentDescription = null) },
+                            label = { Text("Contact Ringtones") },
+                            selected = false,
+                            onClick = {
+                                multiStack.navigate(Nav3Key.CrmTab.CustomContactRingtones)
+                                closeDrawer()
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                unselectedIconColor = Slate400,
+                                unselectedTextColor = Slate300
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
                         // Basic Settings screen accessible by anyone
                         NavigationDrawerItem(
                             icon = { Icon(Icons.Default.Settings, contentDescription = null) },
@@ -769,6 +784,7 @@ fun CrmNav3Container(
                             androidContactId = key.androidContactId,
                             deviceContactsRepository = entryPoint.deviceContactsRepository(),
                             personRepository = entryPoint.personRepository(),
+                            contactRingtoneCoordinator = entryPoint.contactRingtoneCoordinator(),
                             onBackClick = { multiStack.pop() },
                             onNavigateToCloudProfile = { personId ->
                                 multiStack.navigate(Nav3Key.Contacts.ContactDetails(contactId = personId))
@@ -800,7 +816,32 @@ fun CrmNav3Container(
                         CrmRingtoneSettingsScreen(
                             ringtoneRepository = ringtoneRepository,
                             onBackClick = { multiStack.pop() },
-                            onMenuClick = openDrawer
+                            onMenuClick = openDrawer,
+                            onNavigateToCustomContactRingtones = {
+                                multiStack.navigate(Nav3Key.CrmTab.CustomContactRingtones)
+                            }
+                        )
+                    }
+
+                    // --- 7.2 Custom Contact Ringtones Screen (:custCallRIng module) ---
+                    is Nav3Key.CrmTab.CustomContactRingtones -> {
+                        val custRepo = remember(context) {
+                            com.learn.custcallring.repository.ContactsContractRingtoneRepository(context.applicationContext)
+                        }
+                        val custCoordinator = remember(custRepo) {
+                            com.learn.custcallring.coordinator.ContactRingtoneCoordinator(custRepo)
+                        }
+                        val custViewModel: com.learn.custcallring.ui.ContactRingtoneViewModel =
+                            androidx.lifecycle.viewmodel.compose.viewModel(
+                                factory = com.learn.custcallring.ui.ContactRingtoneViewModel.Factory(
+                                    custRepo,
+                                    custCoordinator
+                                )
+                            )
+                        com.learn.custcallring.ui.ContactRingtoneScreen(
+                            viewModel = custViewModel,
+                            modifier = Modifier.fillMaxSize(),
+                            onBackClick = { multiStack.pop() }
                         )
                     }
 
@@ -822,6 +863,9 @@ fun CrmNav3Container(
                             onNavigateToDeveloperDashboard = onNavigateToDeveloperDashboard,
                             onNavigateToRingtoneSettings = {
                                 multiStack.navigate(Nav3Key.CrmTab.RingtoneSettings)
+                            },
+                            onNavigateToCustomContactRingtones = {
+                                multiStack.navigate(Nav3Key.CrmTab.CustomContactRingtones)
                             },
                             onNavigateToRecordingSettings = {
                                 multiStack.navigate(Nav3Key.CrmTab.RecordingSettings)

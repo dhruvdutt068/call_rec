@@ -1,6 +1,8 @@
 package com.example.callog.data.crm.remote
 
 import android.util.Log
+import com.example.callog.core.config.SupabaseDefaults
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import com.example.callog.core.diagnostics.DeveloperLogger
 import com.example.callog.data.crm.model.ClientCallsLogDto
 import com.example.callog.data.crm.model.ClientLeadCommunicationDto
@@ -17,16 +19,14 @@ class ClientCrmRemoteDataSource @Inject constructor(
 ) {
     companion object {
         private const val TAG = "ClientCrmRemoteDataSource"
-        const val TABLE_CALLS_LOG = "calls_log"
-        const val TABLE_LEAD_COMMUNICATIONS = "lead_communications"
     }
 
     suspend fun findLeadByPhone(crmPhoneNumber: String): Result<ClientCallsLogDto?> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val results = supabaseService.getClient().from(TABLE_CALLS_LOG)
+            val results = supabaseService.getClient().from(SupabaseDefaults.TABLE_CALLS_LOG)
                 .select {
                     filter {
-                        eq("phone_number", crmPhoneNumber)
+                        eq(Fields.PHONE_NUMBER, crmPhoneNumber)
                     }
                     limit(1)
                 }
@@ -41,8 +41,8 @@ class ClientCrmRemoteDataSource @Inject constructor(
 
     suspend fun upsertCallsLog(dto: ClientCallsLogDto): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
-            supabaseService.getClient().from(TABLE_CALLS_LOG).upsert(dto) {
-                onConflict = "phone_number"
+            supabaseService.getClient().from(SupabaseDefaults.TABLE_CALLS_LOG).upsert(dto) {
+                onConflict = Fields.PHONE_NUMBER
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -54,7 +54,7 @@ class ClientCrmRemoteDataSource @Inject constructor(
 
     suspend fun insertLeadCommunication(dto: ClientLeadCommunicationDto): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
-            supabaseService.getClient().from(TABLE_LEAD_COMMUNICATIONS).upsert(dto)
+            supabaseService.getClient().from(SupabaseDefaults.TABLE_LEAD_COMMUNICATIONS).upsert(dto)
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Failed inserting client lead_communication for ${dto.phoneNumber}", e)
@@ -66,7 +66,7 @@ class ClientCrmRemoteDataSource @Inject constructor(
     suspend fun insertBatchLeadCommunications(dtos: List<ClientLeadCommunicationDto>): Result<Unit> = withContext(Dispatchers.IO) {
         if (dtos.isEmpty()) return@withContext Result.success(Unit)
         return@withContext try {
-            supabaseService.getClient().from(TABLE_LEAD_COMMUNICATIONS).upsert(dtos)
+            supabaseService.getClient().from(SupabaseDefaults.TABLE_LEAD_COMMUNICATIONS).upsert(dtos)
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Failed batch inserting ${dtos.size} client lead_communications", e)

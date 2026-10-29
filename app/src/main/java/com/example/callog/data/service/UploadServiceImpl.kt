@@ -1,18 +1,23 @@
-
 package com.example.callog.data.service
 
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.callog.core.config.SupabaseDefaults
+import com.example.callog.core.config.SupabaseDefaults.Fields
+import com.example.callog.core.diagnostics.DeveloperLogger
+import com.example.callog.data.local.dao.TracebackDao
 import com.example.callog.data.local.entity.CallEntity
+import com.example.callog.data.local.entity.TracebackEntity
 import com.example.callog.data.provider.ContactDto
 import com.example.callog.data.provider.ContactsProvider
 import com.example.callog.data.remote.FirestoreService
 import com.example.callog.data.repository.FirestoreRepositoryImpl
+import com.example.callog.domain.service.StorageErrorCategory
+import com.example.callog.domain.service.StorageUploadException
 import com.example.callog.domain.service.UploadProgressState
 import com.example.callog.domain.service.UploadService
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.UploadTask
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -22,22 +27,15 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
-import com.example.callog.data.local.dao.TracebackDao
-import com.example.callog.data.local.entity.TracebackEntity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-
-import com.example.callog.core.diagnostics.DeveloperLogger
-import com.example.callog.domain.service.StorageErrorCategory
-import com.example.callog.domain.service.StorageUploadException
-import com.google.firebase.auth.FirebaseAuth
-import kotlinx.coroutines.tasks.await
 
 @Singleton
 class UploadServiceImpl @Inject constructor(
@@ -69,14 +67,13 @@ class UploadServiceImpl @Inject constructor(
         val diagnosticMsg = "Firebase Storage upload error [$category] for call $callId: HTTP $httpResultCode, ErrorCode $errorCode, Path: $remotePath, Bucket: $bucketName, Authenticated: $hasAuth - ${raw.message}"
         Log.e(TAG, diagnosticMsg, raw)
 
-        // Persist structured failure information through DeveloperLogger (sync_logs) and TracebackDao
         DeveloperLogger.error(
             "STORAGE_UPLOAD_${category.name}",
             diagnosticMsg,
             exception = raw
         )
 
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(Dispatchers.IO).launch {
             try {
                 val ownerPhone = firestoreService.getDevicePhoneNumber()
                 val ownerName = firestoreService.getDeviceOwnerName()
@@ -153,9 +150,9 @@ class UploadServiceImpl @Inject constructor(
         try {
             val remoteMetadata = firestoreService.getCallMetadata(normalizedNumber, firestoreType, call.id.toString())
             if (remoteMetadata != null) {
-                val hasRec = remoteMetadata["hasRecording"] as? Boolean ?: false
-                val remoteRecUrl = remoteMetadata["recordingUrl"] as? String ?: ""
-                val remoteRecPath = remoteMetadata["recordingPath"] as? String ?: ""
+                val hasRec = remoteMetadata[Fields.FS_HAS_RECORDING] as? Boolean ?: false
+                val remoteRecUrl = remoteMetadata[Fields.FS_RECORDING_URL] as? String ?: ""
+                val remoteRecPath = remoteMetadata[Fields.FS_RECORDING_PATH] as? String ?: ""
                 
                 if (hasRec && remoteRecUrl.isNotEmpty() && remoteRecPath.isNotEmpty()) {
                     Log.i(TAG, "Recording already exists in Firestore for call ${call.id}. Skipping upload and reusing URL: $remoteRecUrl")
@@ -174,7 +171,7 @@ class UploadServiceImpl @Inject constructor(
         val day = SimpleDateFormat("dd", Locale.US).format(date)
 
         val extension = file.extension.ifEmpty { "mp3" }
-        val remotePath = "users/$normalizedDevicePhone/recordings/$year/$month/$day/call_${call.id}.$extension"
+        val remotePath = "${SupabaseDefaults.FIRESTORE_COLLECTION_USERS}/$normalizedDevicePhone/${SupabaseDefaults.STORAGE_FOLDER_RECORDINGS}/$year/$month/$day/call_${call.id}.$extension"
 
         // Inspect and ensure Firebase Authentication state before upload
         var hasAuth = false
@@ -210,9 +207,9 @@ class UploadServiceImpl @Inject constructor(
         
         // Add metadata to recording upload
         val metadataBuilder = com.google.firebase.storage.StorageMetadata.Builder()
-            .setCustomMetadata("callId", call.id.toString())
-            .setCustomMetadata("phoneNumber", call.number)
-            .setCustomMetadata("timestamp", call.timestamp.toString())
+            .setCustomMetadata(Fields.FS_CALL_ID, call.id.toString())
+            .setCustomMetadata(Fields.FS_PHONE_NUMBER, call.number)
+            .setCustomMetadata(Fields.FS_TIMESTAMP, call.timestamp.toString())
             .build()
 
         val uploadTask: UploadTask
@@ -270,25 +267,25 @@ class UploadServiceImpl @Inject constructor(
             val recUrl = recordingUrl ?: call.recordingUrl ?: ""
 
             val metadata = mutableMapOf<String, Any>(
-                "callId" to call.id.toString(),
-                "contactName" to contactName,
-                "phoneNumber" to call.number,
-                "callType" to call.callType,
-                "duration" to call.duration.toLong(),
-                "timestamp" to call.timestamp,
-                "deviceModel" to android.os.Build.MODEL,
-                "manufacturer" to android.os.Build.MANUFACTURER,
-                "hasRecording" to hasRec,
-                "recordingUrl" to recUrl,
-                "syncStatus" to "SYNCED",
-                "createdAt" to nowIso,
-                "updatedAt" to nowIso
+                Fields.FS_CALL_ID to call.id.toString(),
+                Fields.FS_CONTACT_NAME to contactName,
+                Fields.FS_PHONE_NUMBER to call.number,
+                Fields.FS_CALL_TYPE to call.callType,
+                Fields.FS_DURATION to call.duration.toLong(),
+                Fields.FS_TIMESTAMP to call.timestamp,
+                Fields.FS_DEVICE_MODEL to android.os.Build.MODEL,
+                Fields.FS_MANUFACTURER to android.os.Build.MANUFACTURER,
+                Fields.FS_HAS_RECORDING to hasRec,
+                Fields.FS_RECORDING_URL to recUrl,
+                Fields.FS_SYNC_STATUS to "SYNCED",
+                Fields.FS_CREATED_AT to nowIso,
+                Fields.FS_UPDATED_AT to nowIso
             )
 
             if (call.callType.equals("OUTGOING", ignoreCase = true)) {
-                metadata["callMadeAt"] = callTimeIso
+                metadata[Fields.FS_CALL_MADE_AT] = callTimeIso
             } else {
-                metadata["callReceivedAt"] = callTimeIso
+                metadata[Fields.FS_CALL_RECEIVED_AT] = callTimeIso
             }
 
             if (hasRec) {
@@ -301,10 +298,10 @@ class UploadServiceImpl @Inject constructor(
                 
                 val localPath = call.recordingLocalPath ?: call.recordingPath ?: ""
                 val extension = if (localPath.isNotEmpty()) File(localPath).extension.ifEmpty { "mp3" } else "mp3"
-                val remotePath = "users/$normalizedDevicePhone/recordings/$year/$month/$day/call_${call.id}.$extension"
+                val remotePath = "${SupabaseDefaults.FIRESTORE_COLLECTION_USERS}/$normalizedDevicePhone/${SupabaseDefaults.STORAGE_FOLDER_RECORDINGS}/$year/$month/$day/call_${call.id}.$extension"
                 
-                metadata["recordingPath"] = remotePath
-                metadata["uploadedAt"] = nowIso
+                metadata[Fields.FS_RECORDING_PATH] = remotePath
+                metadata[Fields.FS_UPLOADED_AT] = nowIso
             }
 
             val normalizedNumber = FirestoreRepositoryImpl.normalizePhoneNumber(call.number)
@@ -314,9 +311,9 @@ class UploadServiceImpl @Inject constructor(
             val success = if (exists) {
                 val remote = firestoreService.getCallMetadata(normalizedNumber, firestoreType, call.id.toString())
                 if (remote != null) {
-                    val remoteCreatedAt = remote["createdAt"] as? String
+                    val remoteCreatedAt = remote[Fields.FS_CREATED_AT] as? String
                     if (remoteCreatedAt != null) {
-                        metadata["createdAt"] = remoteCreatedAt
+                        metadata[Fields.FS_CREATED_AT] = remoteCreatedAt
                     }
                 }
                 firestoreService.updateCallMetadata(normalizedNumber, firestoreType, call.id.toString(), metadata)

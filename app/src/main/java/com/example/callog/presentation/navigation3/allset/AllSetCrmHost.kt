@@ -184,6 +184,7 @@ fun AllSetCrmHost(
                         androidContactId = key.androidContactId,
                         deviceContactsRepository = entryPoint.deviceContactsRepository(),
                         personRepository = entryPoint.personRepository(),
+                        contactRingtoneCoordinator = entryPoint.contactRingtoneCoordinator(),
                         onBackClick = { multiStack.pop() },
                         onNavigateToCloudProfile = { personId ->
                             multiStack.navigate(AllSetNavKey.Contacts.ContactDetails(personId))

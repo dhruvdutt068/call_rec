@@ -1,5 +1,6 @@
 package com.example.callog.data.remote.model
 
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -9,28 +10,28 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class SupabaseLeadMaster(
-    @SerialName("id") val id: Long,
-    @SerialName("fk_hash_key") val fkHashKey: String? = null,
-    @SerialName("lead_name") val leadName: String? = null,
-    @SerialName("lead_mobile") val leadMobile: Double? = null,
-    @SerialName("fk_lead_status") val fkLeadStatus: Long? = null,
-    @SerialName("fk_lead_stage") val fkLeadStage: Long? = null,
-    @SerialName("fk_presales_owner") val fkPresalesOwner: Long? = null,
-    @SerialName("fk_sales_owner") val fkSalesOwner: Long? = null,
-    @SerialName("fk_next_action") val fkNextAction: Long? = null,
-    @SerialName("next_action_at") val nextActionAt: String? = null,
-    @SerialName("last_wa_contacted_at") val lastWaContactedAt: String? = null,
-    @SerialName("last_call_contacted_at") val lastCallContactedAt: String? = null,
-    @SerialName("requirement_captured") val requirementCaptured: Boolean? = null,
-    @SerialName("requirement_captured_at") val requirementCapturedAt: String? = null,
-    @SerialName("options_shared") val optionsShared: Boolean? = null,
-    @SerialName("options_shared_at") val optionsSharedAt: String? = null,
-    @SerialName("visit_scheduled_at") val visitScheduledAt: String? = null,
-    @SerialName("visit_status") val visitStatus: Boolean? = null,
-    @SerialName("lead_source") val leadSource: String? = null,
-    @SerialName("fk_lead_source") val fkLeadSource: Long? = null,
-    @SerialName("fk_lead_communication_id") val fkLeadCommunicationId: Long? = null,
-    @SerialName("ad_id") val adId: String? = null,
-    @SerialName("created_at") val createdAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName(Fields.ID) val id: Long,
+    @SerialName(Fields.FK_HASH_KEY) val fkHashKey: String? = null,
+    @SerialName(Fields.LEAD_NAME) val leadName: String? = null,
+    @SerialName(Fields.LEAD_MOBILE) val leadMobile: Double? = null,
+    @SerialName(Fields.FK_LEAD_STATUS) val fkLeadStatus: Long? = null,
+    @SerialName(Fields.FK_LEAD_STAGE) val fkLeadStage: Long? = null,
+    @SerialName(Fields.FK_PRESALES_OWNER) val fkPresalesOwner: Long? = null,
+    @SerialName(Fields.FK_SALES_OWNER) val fkSalesOwner: Long? = null,
+    @SerialName(Fields.FK_NEXT_ACTION) val fkNextAction: Long? = null,
+    @SerialName(Fields.NEXT_ACTION_AT) val nextActionAt: String? = null,
+    @SerialName(Fields.LAST_WA_CONTACTED_AT) val lastWaContactedAt: String? = null,
+    @SerialName(Fields.LAST_CALL_CONTACTED_AT) val lastCallContactedAt: String? = null,
+    @SerialName(Fields.REQUIREMENT_CAPTURED) val requirementCaptured: Boolean? = null,
+    @SerialName(Fields.REQUIREMENT_CAPTURED_AT) val requirementCapturedAt: String? = null,
+    @SerialName(Fields.OPTIONS_SHARED) val optionsShared: Boolean? = null,
+    @SerialName(Fields.OPTIONS_SHARED_AT) val optionsSharedAt: String? = null,
+    @SerialName(Fields.VISIT_SCHEDULED_AT) val visitScheduledAt: String? = null,
+    @SerialName(Fields.VISIT_STATUS) val visitStatus: Boolean? = null,
+    @SerialName(Fields.LEAD_SOURCE) val leadSource: String? = null,
+    @SerialName(Fields.FK_LEAD_SOURCE) val fkLeadSource: Long? = null,
+    @SerialName(Fields.FK_LEAD_COMMUNICATION_ID) val fkLeadCommunicationId: Long? = null,
+    @SerialName(Fields.AD_ID) val adId: String? = null,
+    @SerialName(Fields.CREATED_AT) val createdAt: String? = null,
+    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null
 )

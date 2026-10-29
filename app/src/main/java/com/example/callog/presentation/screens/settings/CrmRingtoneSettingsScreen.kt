@@ -58,6 +58,7 @@ fun CrmRingtoneSettingsScreen(
     ringtoneRepository: RingtoneRepository,
     onBackClick: (() -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
+    onNavigateToCustomContactRingtones: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -281,6 +282,60 @@ fun CrmRingtoneSettingsScreen(
                 color = Slate50,
                 modifier = Modifier.padding(top = 8.dp)
             )
+
+            if (onNavigateToCustomContactRingtones != null) {
+                GlassyCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Teal500.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LibraryMusic,
+                                    contentDescription = null,
+                                    tint = Teal300,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Per-Contact Custom Ringtones",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate50
+                                )
+                                Text(
+                                    text = "Overrides CRM lead status rules for individual contacts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate400
+                                )
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onNavigateToCustomContactRingtones,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Teal500.copy(alpha = 0.2f),
+                                contentColor = Teal300
+                            )
+                        ) {
+                            Text("Manage", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
 
             // 1. Hot Leads Card
             RingtoneCategoryCard(

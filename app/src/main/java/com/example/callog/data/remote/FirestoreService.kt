@@ -2,143 +2,72 @@ package com.example.callog.data.remote
 
 import android.content.Context
 import android.util.Log
-import com.example.callog.domain.model.FirebaseConfig
+import com.example.callog.core.config.SupabaseDefaults
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import com.example.callog.core.diagnostics.DeveloperLogger
-import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.firestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.storage.FirebaseStorage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import com.example.callog.core.config.EnvironmentConfigManager
-import com.example.callog.domain.model.AppEnvironment
-import com.example.callog.domain.provider.ActivePresetProvider
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * Firebase Firestore & Storage service that strictly relies on `app/google-services.json`
+ * via the default [FirebaseApp] instance, with zero dynamic runtime configuration.
+ */
 @Singleton
 class FirestoreService @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val environmentConfigManager: EnvironmentConfigManager,
-    private val activePresetProvider: ActivePresetProvider
+    @ApplicationContext private val context: Context
 ) {
     private val TAG = "FirestoreService"
 
     private val _lastUploadError = MutableStateFlow<String?>(null)
     val lastUploadError: StateFlow<String?> = _lastUploadError.asStateFlow()
 
-    companion object {
-        /**
-         * Normalizes storage bucket name / URL into standard bucket format.
-         * Handles gs://, https://, whitespace, and falls back to project default if blank.
-         */
-        fun normalizeStorageBucket(rawBucket: String?, projectId: String?): String {
-            var b = rawBucket?.trim() ?: ""
-            if (b.startsWith("gs://", ignoreCase = true)) {
-                b = b.substring(5)
-            }
-            if (b.startsWith("https://firebasestorage.googleapis.com/v0/b/", ignoreCase = true)) {
-                b = b.removePrefix("https://firebasestorage.googleapis.com/v0/b/").substringBefore("/o").substringBefore("/")
-            }
-            b = b.trim().trimEnd('/')
-            if (b.isBlank() && !projectId.isNullOrBlank()) {
-                b = "$projectId.firebasestorage.app"
-            }
-            return b
+    private fun getDefaultApp(): FirebaseApp {
+        return if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context) ?: FirebaseApp.getInstance()
+        } else {
+            FirebaseApp.getInstance()
         }
-    }
-
-    init {
-        environmentConfigManager.addOnEnvironmentChangeListener {
-            clearCustomApp()
-        }
-        activePresetProvider.addOnActivePresetChangeListener {
-            clearCustomApp()
-        }
-    }
-
-    fun getSavedConfig(): FirebaseConfig? {
-        val activePreset = activePresetProvider.activePresetFlow.value
-        if (activePreset != null && !activePreset.configuration.firebaseProjectId.isNullOrBlank()) {
-            val secrets = runBlocking {
-                try {
-                    activePresetProvider.getActiveSecrets()
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            val defaultApiKey = if (activePreset.environment == com.example.callog.domain.model.preset.PresetEnvironment.PRODUCTION) {
-                "AIzaSyDLqHOgAdLBz9__Un_BI0ZMwz5l2ucJnKo"
-            } else {
-                "AIzaSyBtlY7EoO6PgPUCMjNR55K88H2v665qQgQ"
-            }
-            val apiKey = secrets?.firebaseApiKey?.ifBlank { null } ?: defaultApiKey
-            val dbId = activePreset.configuration.firebaseDatabaseId?.ifBlank { null }
-                ?: if (activePreset.environment == com.example.callog.domain.model.preset.PresetEnvironment.PRODUCTION) "call-logs" else null
-
-            return FirebaseConfig(
-                projectId = activePreset.configuration.firebaseProjectId.trim(),
-                apiKey = apiKey.trim(),
-                appId = activePreset.configuration.firebaseAppId?.trim() ?: "",
-                storageBucket = activePreset.configuration.storageBucket?.trim()?.ifBlank { null },
-                gcmSenderId = activePreset.configuration.gcmSenderId?.trim()?.ifBlank { null },
-                databaseUrl = activePreset.configuration.databaseUrl?.trim()?.ifBlank { null },
-                databaseId = dbId
-            )
-        }
-
-        val envConfig = environmentConfigManager.getActiveFirebaseConfig()
-        if (envConfig != null) {
-            return envConfig
-        }
-        return null
-    }
-
-    fun getFirebaseConfig(env: AppEnvironment): FirebaseConfig? {
-        return environmentConfigManager.getFirebaseConfig(env)
-    }
-
-    fun saveConfig(config: FirebaseConfig?, env: AppEnvironment = environmentConfigManager.getActiveEnvironment()) {
-        environmentConfigManager.saveFirebaseConfig(env, config)
-        clearCustomApp()
     }
 
     fun getDevicePhoneNumber(): String {
-        val prefs = context.getSharedPreferences("firebase_config_prefs", Context.MODE_PRIVATE)
-        return prefs.getString("device_phone_number", "") ?: ""
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        return prefs.getString(SupabaseDefaults.PREF_KEY_DEVICE_PHONE, "") ?: ""
     }
 
     fun saveDevicePhoneNumber(phoneNumber: String) {
-        val prefs = context.getSharedPreferences("firebase_config_prefs", Context.MODE_PRIVATE)
-        prefs.edit().putString("device_phone_number", phoneNumber).apply()
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        prefs.edit().putString(SupabaseDefaults.PREF_KEY_DEVICE_PHONE, phoneNumber).apply()
     }
 
     fun getDeviceOwnerName(): String {
-        val prefs = context.getSharedPreferences("firebase_config_prefs", Context.MODE_PRIVATE)
-        return prefs.getString("device_owner_name", "") ?: ""
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        return prefs.getString(SupabaseDefaults.PREF_KEY_DEVICE_OWNER, "") ?: ""
     }
 
     fun saveDeviceOwnerName(name: String) {
-        val prefs = context.getSharedPreferences("firebase_config_prefs", Context.MODE_PRIVATE)
-        prefs.edit().putString("device_owner_name", name).apply()
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        prefs.edit().putString(SupabaseDefaults.PREF_KEY_DEVICE_OWNER, name).apply()
     }
 
     fun getCustomRecordingPath(): String {
-        val prefs = context.getSharedPreferences("firebase_config_prefs", Context.MODE_PRIVATE)
-        return prefs.getString("custom_recording_path", "") ?: ""
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        return prefs.getString(SupabaseDefaults.PREF_KEY_CUSTOM_RECORDING_PATH, "") ?: ""
     }
 
     fun saveCustomRecordingPath(path: String) {
-        val prefs = context.getSharedPreferences("firebase_config_prefs", Context.MODE_PRIVATE)
-        prefs.edit().putString("custom_recording_path", path).apply()
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        prefs.edit().putString(SupabaseDefaults.PREF_KEY_CUSTOM_RECORDING_PATH, path).apply()
     }
 
     private fun getNormalizedDevicePhoneNumber(): String {
@@ -151,80 +80,12 @@ class FirestoreService @Inject constructor(
         return clean.ifEmpty { "unknown_device" }
     }
 
-    fun clearCustomApp() {
-        try {
-            val customApp = FirebaseApp.getInstance("customApp")
-            customApp.delete()
-            Log.d(TAG, "Deleted custom FirebaseApp instance to allow clean re-initialization.")
-        } catch (e: Exception) {
-            // Instance did not exist, ignore
-        }
-    }
-
-    @Synchronized
-    fun getOrInitCustomApp(config: FirebaseConfig): FirebaseApp {
-        val cleanBucket = normalizeStorageBucket(config.storageBucket, config.projectId)
-        val existingApp = try {
-            FirebaseApp.getInstance("customApp")
-        } catch (e: Exception) {
-            null
-        }
-
-        if (existingApp != null) {
-            val existingOptions = existingApp.options
-            val sameProjectId = existingOptions.projectId == config.projectId
-            val sameApiKey = existingOptions.apiKey == config.apiKey
-            val sameAppId = existingOptions.applicationId == config.appId
-            val sameBucket = existingOptions.storageBucket == cleanBucket || (existingOptions.storageBucket.isNullOrBlank() && cleanBucket.isBlank())
-
-            if (sameProjectId && sameApiKey && sameAppId && sameBucket) {
-                return existingApp
-            } else {
-                Log.d(TAG, "Custom FirebaseApp options changed. Re-initializing...")
-                try {
-                    existingApp.delete()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error deleting stale custom FirebaseApp", e)
-                }
-            }
-        }
-
-        val optionsBuilder = FirebaseOptions.Builder()
-            .setProjectId(config.projectId)
-            .setApiKey(config.apiKey)
-            .setApplicationId(config.appId)
-
-        if (cleanBucket.isNotBlank()) {
-            optionsBuilder.setStorageBucket(cleanBucket)
-        }
-        config.gcmSenderId?.takeIf { it.isNotBlank() }?.let { optionsBuilder.setGcmSenderId(it.trim()) }
-        config.databaseUrl?.takeIf { it.isNotBlank() }?.let { optionsBuilder.setDatabaseUrl(it.trim()) }
-
-        val app = FirebaseApp.initializeApp(context, optionsBuilder.build(), "customApp")
-        Log.i(TAG, "Initialized custom FirebaseApp for project: ${config.projectId}, bucket: $cleanBucket")
-        return app
-    }
-
     fun getStorageInstance(): FirebaseStorage? {
         return try {
-            val savedConfig = getSavedConfig()
-            if (savedConfig != null) {
-                val customApp = getOrInitCustomApp(savedConfig)
-                val cleanBucket = normalizeStorageBucket(savedConfig.storageBucket, savedConfig.projectId)
-                if (cleanBucket.isNotBlank()) {
-                    FirebaseStorage.getInstance(customApp, "gs://$cleanBucket")
-                } else {
-                    FirebaseStorage.getInstance(customApp)
-                }
-            } else {
-                if (FirebaseApp.getApps(context).isEmpty()) {
-                    FirebaseApp.initializeApp(context)
-                }
-                FirebaseStorage.getInstance()
-            }
+            FirebaseStorage.getInstance(getDefaultApp(), SupabaseDefaults.STORAGE_BUCKET_URL)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize Firebase Storage", e)
-            DeveloperLogger.error("STORAGE_INIT_FAILED", "Failed to initialize Firebase Storage: ${e.message}", exception = e)
+            Log.e(TAG, "Failed to initialize Firebase Storage for ${SupabaseDefaults.STORAGE_BUCKET_URL}", e)
+            DeveloperLogger.error("STORAGE_INIT_FAILED", "Failed to initialize Firebase Storage (${SupabaseDefaults.STORAGE_BUCKET_URL}): ${e.message}", exception = e)
             null
         }
     }
@@ -232,75 +93,42 @@ class FirestoreService @Inject constructor(
     val db: FirebaseFirestore?
         get() {
             return try {
-                val savedConfig = getSavedConfig()
-                if (savedConfig != null) {
-                    val customApp = getOrInitCustomApp(savedConfig)
-                    val dbId = savedConfig.databaseId?.trim()?.ifBlank { null }
-                    if (dbId != null && dbId != "(default)") {
-                        FirebaseFirestore.getInstance(customApp, dbId)
-                    } else {
-                        FirebaseFirestore.getInstance(customApp)
-                    }
+                val app = getDefaultApp()
+                if (SupabaseDefaults.FIRESTORE_DATABASE_ID.isNotBlank()) {
+                    FirebaseFirestore.getInstance(app, SupabaseDefaults.FIRESTORE_DATABASE_ID)
                 } else {
-                    val defaultApp = if (FirebaseApp.getApps(context).isEmpty()) {
-                        FirebaseApp.initializeApp(context) ?: FirebaseApp.getInstance()
-                    } else {
-                        FirebaseApp.getInstance()
-                    }
-                    if (environmentConfigManager.getActiveEnvironment() == AppEnvironment.PRODUCTION) {
-                        FirebaseFirestore.getInstance(defaultApp, "call-logs")
-                    } else {
-                        FirebaseFirestore.getInstance(defaultApp)
-                    }
+                    FirebaseFirestore.getInstance(app)
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to initialize Firebase Firestore", e)
+                Log.e(TAG, "Failed to initialize Firebase Firestore from google-services.json", e)
                 DeveloperLogger.error("FIRESTORE_INIT_FAILED", "Failed to initialize Firestore: ${e.message}", exception = e)
                 null
             }
         }
 
-    suspend fun testFirebaseConnection(config: FirebaseConfig?): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun testFirebaseConnection(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val (firestore, storage) = if (config != null) {
-                val app = getOrInitCustomApp(config)
-                val cleanBucket = normalizeStorageBucket(config.storageBucket, config.projectId)
-                val stor = if (cleanBucket.isNotBlank()) {
-                    FirebaseStorage.getInstance(app, "gs://$cleanBucket")
-                } else {
-                    FirebaseStorage.getInstance(app)
-                }
-                val dbId = config.databaseId?.trim()?.ifBlank { null }
-                val fs = if (dbId != null && dbId != "(default)") {
-                    FirebaseFirestore.getInstance(app, dbId)
-                } else {
-                    FirebaseFirestore.getInstance(app)
-                }
-                Pair(fs, stor)
+            val defaultApp = getDefaultApp()
+            val firestore = if (SupabaseDefaults.FIRESTORE_DATABASE_ID.isNotBlank()) {
+                FirebaseFirestore.getInstance(defaultApp, SupabaseDefaults.FIRESTORE_DATABASE_ID)
             } else {
-                val defaultApp = if (FirebaseApp.getApps(context).isEmpty()) {
-                    FirebaseApp.initializeApp(context) ?: FirebaseApp.getInstance()
-                } else {
-                    FirebaseApp.getInstance()
-                }
-                val fs = if (environmentConfigManager.getActiveEnvironment() == AppEnvironment.PRODUCTION) {
-                    FirebaseFirestore.getInstance(defaultApp, "call-logs")
-                } else {
-                    FirebaseFirestore.getInstance(defaultApp)
-                }
-                Pair(fs, FirebaseStorage.getInstance(defaultApp))
+                FirebaseFirestore.getInstance(defaultApp)
             }
+            val storage = FirebaseStorage.getInstance(defaultApp, SupabaseDefaults.STORAGE_BUCKET_URL)
 
-            // Write a test document that stays in Firestore for inspection
-            val docRef = firestore.collection("test").document("connection")
-            docRef.set(mapOf(
-                "message" to "Firebase & Storage Connected",
-                "timestamp" to System.currentTimeMillis()
-            )).await()
+            val docRef = firestore
+                .collection(SupabaseDefaults.FIRESTORE_COLLECTION_TEST)
+                .document(SupabaseDefaults.FIRESTORE_DOCUMENT_CONNECTION)
+            docRef.set(
+                mapOf(
+                    "message" to "Firebase & Storage Connected",
+                    "storageBucket" to SupabaseDefaults.STORAGE_BUCKET_URL,
+                    Fields.FS_TIMESTAMP to System.currentTimeMillis()
+                )
+            ).await()
 
-            // Verify Storage root reference is accessible
-            val bucketName = storage.app.options.storageBucket ?: storage.reference.bucket
-            Log.i(TAG, "Firebase connection test passed: Firestore writable & Storage referenced ($bucketName)")
+            val bucketName = storage.reference.bucket
+            Log.i(TAG, "Firebase connection test passed: Firestore writable & Storage referenced (gs://$bucketName)")
 
             Result.success(Unit)
         } catch (e: Exception) {
@@ -313,9 +141,9 @@ class FirestoreService @Inject constructor(
         val firestore = db ?: return false
         val devicePhone = getNormalizedDevicePhoneNumber()
         return try {
-            val doc = firestore.collection("users")
+            val doc = firestore.collection(SupabaseDefaults.FIRESTORE_COLLECTION_USERS)
                 .document(devicePhone)
-                .collection("phonelogs")
+                .collection(SupabaseDefaults.FIRESTORE_COLLECTION_PHONELOGS)
                 .document(phoneNumber)
                 .collection(callType)
                 .document("call_$callId")
@@ -332,9 +160,9 @@ class FirestoreService @Inject constructor(
         val firestore = db ?: return null
         val devicePhone = getNormalizedDevicePhoneNumber()
         return try {
-            val doc = firestore.collection("users")
+            val doc = firestore.collection(SupabaseDefaults.FIRESTORE_COLLECTION_USERS)
                 .document(devicePhone)
-                .collection("phonelogs")
+                .collection(SupabaseDefaults.FIRESTORE_COLLECTION_PHONELOGS)
                 .document(phoneNumber)
                 .collection(callType)
                 .document("call_$callId")
@@ -349,22 +177,22 @@ class FirestoreService @Inject constructor(
 
     suspend fun uploadCallMetadata(phoneNumber: String, callType: String, callId: String, metadata: Map<String, Any>): Boolean {
         val firestore = db ?: run {
-            _lastUploadError.value = "Firestore is not initialized. Please verify your connection setup."
+            _lastUploadError.value = "Firestore is not initialized. Please verify google-services.json setup."
             null
         } ?: return false
         val devicePhone = getNormalizedDevicePhoneNumber()
         return try {
             DeveloperLogger.info("FIRESTORE_METADATA_UPLOAD_STARTED", "Uploading call $callId to Firestore")
             Log.d("SYNC", "Uploading call to Firestore:")
-            Log.d("SYNC", "Salesperson Name = ${metadata["salesperson_name"]}")
-            Log.d("SYNC", "Salesperson Phone = ${metadata["salesperson_phone"]}")
-            Log.d("SYNC", "Buyer Name = ${metadata["buyer_name"]}")
-            Log.d("SYNC", "Buyer Phone = ${metadata["buyer_phone"]}")
+            Log.d("SYNC", "Salesperson Name = ${metadata[Fields.SALESPERSON_NAME]}")
+            Log.d("SYNC", "Salesperson Phone = ${metadata[Fields.SALESPERSON_PHONE]}")
+            Log.d("SYNC", "Buyer Name = ${metadata[Fields.BUYER_NAME]}")
+            Log.d("SYNC", "Buyer Phone = ${metadata[Fields.BUYER_PHONE]}")
             Log.d("SYNC", "Payload Map = $metadata")
 
-            firestore.collection("users")
+            firestore.collection(SupabaseDefaults.FIRESTORE_COLLECTION_USERS)
                 .document(devicePhone)
-                .collection("phonelogs")
+                .collection(SupabaseDefaults.FIRESTORE_COLLECTION_PHONELOGS)
                 .document(phoneNumber)
                 .collection(callType)
                 .document("call_$callId")
@@ -384,26 +212,26 @@ class FirestoreService @Inject constructor(
 
     suspend fun updateCallMetadata(phoneNumber: String, callType: String, callId: String, metadata: Map<String, Any>): Boolean {
         val firestore = db ?: run {
-            _lastUploadError.value = "Firestore is not initialized. Please verify your connection setup."
+            _lastUploadError.value = "Firestore is not initialized. Please verify google-services.json setup."
             null
         } ?: return false
         val devicePhone = getNormalizedDevicePhoneNumber()
         return try {
             DeveloperLogger.info("FIRESTORE_RECORDING_URL_UPDATE", "Updating call $callId in Firestore")
             Log.d("SYNC", "Updating call in Firestore:")
-            Log.d("SYNC", "Salesperson Name = ${metadata["salesperson_name"]}")
-            Log.d("SYNC", "Salesperson Phone = ${metadata["salesperson_phone"]}")
-            Log.d("SYNC", "Buyer Name = ${metadata["buyer_name"]}")
-            Log.d("SYNC", "Buyer Phone = ${metadata["buyer_phone"]}")
+            Log.d("SYNC", "Salesperson Name = ${metadata[Fields.SALESPERSON_NAME]}")
+            Log.d("SYNC", "Salesperson Phone = ${metadata[Fields.SALESPERSON_PHONE]}")
+            Log.d("SYNC", "Buyer Name = ${metadata[Fields.BUYER_NAME]}")
+            Log.d("SYNC", "Buyer Phone = ${metadata[Fields.BUYER_PHONE]}")
             Log.d("SYNC", "Payload Map = $metadata")
 
-            firestore.collection("users")
+            firestore.collection(SupabaseDefaults.FIRESTORE_COLLECTION_USERS)
                 .document(devicePhone)
-                .collection("phonelogs")
+                .collection(SupabaseDefaults.FIRESTORE_COLLECTION_PHONELOGS)
                 .document(phoneNumber)
                 .collection(callType)
                 .document("call_$callId")
-                .set(metadata, com.google.firebase.firestore.SetOptions.merge())
+                .set(metadata, SetOptions.merge())
                 .await()
             Log.d("FIRESTORE", "Upload Successful for call: $callId")
             DeveloperLogger.success("FIRESTORE_RECORDING_URL_UPDATE", "Successfully updated call $callId recording URL / metadata in Firestore")

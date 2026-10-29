@@ -362,17 +362,12 @@ The app supports **two environments**: `DEVELOPMENT` and `PRODUCTION`. Credentia
 
 ```kotlin
 object SupabaseDefaults {
-    // Development
-    const val DEV_URL = "https://<your-dev-project>.supabase.co"
-    const val DEV_ANON_KEY = "<your-dev-anon-key>"
-
-    // Production
-    const val PROD_URL = "https://<your-prod-project>.supabase.co"
-    const val PROD_ANON_KEY = "<your-prod-anon-key>"
+    const val URL = "https://nmhgdhehsfcootlqwumw.supabase.co"
+    const val ANON_KEY = "<your-anon-key>"
 }
 ```
 
-> ⚠️ **Never commit real keys.** Fill these in locally only.
+> ⚠️ **Centralized Configuration**: All Supabase operations across the app use `SupabaseDefaults.URL` and `SupabaseDefaults.ANON_KEY` provided as a singleton via Hilt (`NetworkModule` / `SupabaseService`).
 
 #### 2b. Firebase — `app/google-services.json`
 
@@ -395,7 +390,7 @@ Fill in `projectId`, `apiKey`, `appId`, `storageBucket`, and `gcmSenderId` for b
 No code change or rebuild needed — switch from within the app:
 1. Open **Settings → Developer / Environment**
 2. Select **DEVELOPMENT** or **PRODUCTION**
-3. Firebase and Supabase clients reinitialize automatically
+3. Firebase clients reinitialize automatically while Supabase remains anchored to the centralized project.
 
 ---
 

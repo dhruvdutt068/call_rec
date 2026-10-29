@@ -442,6 +442,15 @@ object DatabaseModule {
             }
         }
     }
+    private val MIGRATION_23_24 = object : Migration(23, 24) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            try {
+                db.execSQL("DROP TABLE IF EXISTS `app_presets`")
+            } catch (e: Exception) {
+                android.util.Log.e("DatabaseModule", "Failed to migrate database to v24", e)
+            }
+        }
+    }
 
     @Provides
     @Singleton
@@ -452,7 +461,7 @@ object DatabaseModule {
             context,
             CallVaultDatabase::class.java,
             Constants.DATABASE_NAME
-        ).addMigrations(MIGRATION_5_6, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23)
+        ).addMigrations(MIGRATION_5_6, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24)
          .fallbackToDestructiveMigration()
          .build()
      }
@@ -505,10 +514,5 @@ object DatabaseModule {
     @Provides
     fun provideConversationDao(db: CallVaultDatabase): com.example.callog.data.local.dao.ConversationDao {
         return db.conversationDao()
-    }
-
-    @Provides
-    fun providePresetDao(db: CallVaultDatabase): com.example.callog.data.local.dao.PresetDao {
-        return db.presetDao()
     }
 }

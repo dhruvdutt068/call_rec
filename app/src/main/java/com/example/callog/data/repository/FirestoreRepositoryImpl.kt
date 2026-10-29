@@ -1,6 +1,7 @@
 package com.example.callog.data.repository
 
 import android.util.Log
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import com.example.callog.data.local.dao.CallDao
 import com.example.callog.data.local.dao.TracebackDao
 import com.example.callog.data.local.entity.CallEntity
@@ -8,7 +9,6 @@ import com.example.callog.data.local.entity.TracebackEntity
 import com.example.callog.data.provider.ContactDto
 import com.example.callog.data.provider.ContactsProvider
 import com.example.callog.data.remote.FirestoreService
-import com.example.callog.domain.model.FirebaseConfig
 import com.example.callog.domain.repository.FirestoreRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -103,7 +103,6 @@ class FirestoreRepositoryImpl @Inject constructor(
             val contacts = contactsProvider.fetchContacts()
 
             for (call in pendingCalls) {
-                // Set status to UPLOADING in Room
                 callDao.updateSyncStatus(call.id, "UPLOADING")
 
                 val matchedContact = matchContact(call.number, contacts)
@@ -116,13 +115,13 @@ class FirestoreRepositoryImpl @Inject constructor(
                 if (exists) {
                     val remote = firestoreService.getCallMetadata(normalizedNumber, firestoreType, call.id.toString())
                     if (remote != null) {
-                        val remoteHasRecording = remote["hasRecording"] as? Boolean ?: false
-                        val remoteContactName = remote["contactName"] as? String ?: ""
-                        val remotePhoneNumber = remote["phoneNumber"] as? String ?: ""
-                        val remoteCallType = remote["callType"] as? String ?: ""
-                        val remoteDuration = (remote["duration"] as? Number)?.toInt() ?: 0
-                        val remoteTimestamp = (remote["timestamp"] as? Number)?.toLong() ?: 0L
-                        val remoteRecordingUrl = remote["recordingUrl"] as? String ?: ""
+                        val remoteHasRecording = remote[Fields.FS_HAS_RECORDING] as? Boolean ?: false
+                        val remoteContactName = remote[Fields.FS_CONTACT_NAME] as? String ?: ""
+                        val remotePhoneNumber = remote[Fields.FS_PHONE_NUMBER] as? String ?: ""
+                        val remoteCallType = remote[Fields.FS_CALL_TYPE] as? String ?: ""
+                        val remoteDuration = (remote[Fields.FS_DURATION] as? Number)?.toInt() ?: 0
+                        val remoteTimestamp = (remote[Fields.FS_TIMESTAMP] as? Number)?.toLong() ?: 0L
+                        val remoteRecordingUrl = remote[Fields.FS_RECORDING_URL] as? String ?: ""
 
                         val localHasRecording = call.recordingPath != null
                         val localContactName = contactName
@@ -138,9 +137,9 @@ class FirestoreRepositoryImpl @Inject constructor(
                         if (hasChanged) {
                             Log.i(TAG, "Metadata for call ${call.id} changed. Updating Firestore.")
                             val updatedMetadata = buildMetadataMap(call, contactName).toMutableMap()
-                            val remoteCreatedAt = remote["createdAt"] as? String
+                            val remoteCreatedAt = remote[Fields.FS_CREATED_AT] as? String
                             if (remoteCreatedAt != null) {
-                                updatedMetadata["createdAt"] = remoteCreatedAt
+                                updatedMetadata[Fields.FS_CREATED_AT] = remoteCreatedAt
                             }
                             val success = firestoreService.uploadCallMetadata(normalizedNumber, firestoreType, call.id.toString(), updatedMetadata)
                             if (success) {
@@ -155,7 +154,6 @@ class FirestoreRepositoryImpl @Inject constructor(
                             insertTraceback(call, contactName)
                         }
                     } else {
-                        // Error fetching metadata, retry upload
                         val success = firestoreService.uploadCallMetadata(normalizedNumber, firestoreType, call.id.toString(), buildMetadataMap(call, contactName))
                         if (success) {
                             callDao.updateSyncStatus(call.id, "SYNCED")
@@ -196,30 +194,30 @@ class FirestoreRepositoryImpl @Inject constructor(
         val salespersonName = firestoreService.getDeviceOwnerName()
 
         val metadata = mutableMapOf<String, Any>(
-            "callId" to call.id.toString(),
-            "contactName" to contactName,
-            "phoneNumber" to call.number,
-            "callType" to call.callType,
-            "duration" to call.duration.toLong(),
-            "timestamp" to call.timestamp,
-            "deviceModel" to android.os.Build.MODEL,
-            "manufacturer" to android.os.Build.MANUFACTURER,
-            "hasRecording" to (call.recordingPath != null),
-            "recordingUrl" to (call.recordingUrl ?: ""),
-            "syncStatus" to "SYNCED",
-            "createdAt" to nowIso,
-            "updatedAt" to nowIso,
+            Fields.FS_CALL_ID to call.id.toString(),
+            Fields.FS_CONTACT_NAME to contactName,
+            Fields.FS_PHONE_NUMBER to call.number,
+            Fields.FS_CALL_TYPE to call.callType,
+            Fields.FS_DURATION to call.duration.toLong(),
+            Fields.FS_TIMESTAMP to call.timestamp,
+            Fields.FS_DEVICE_MODEL to android.os.Build.MODEL,
+            Fields.FS_MANUFACTURER to android.os.Build.MANUFACTURER,
+            Fields.FS_HAS_RECORDING to (call.recordingPath != null),
+            Fields.FS_RECORDING_URL to (call.recordingUrl ?: ""),
+            Fields.FS_SYNC_STATUS to "SYNCED",
+            Fields.FS_CREATED_AT to nowIso,
+            Fields.FS_UPDATED_AT to nowIso,
             
             // Salesperson & Buyer fields
-            "salesperson_name" to salespersonName,
-            "salesperson_phone" to salespersonPhone,
-            "buyer_name" to contactName,
-            "buyer_phone" to call.number
+            Fields.SALESPERSON_NAME to salespersonName,
+            Fields.SALESPERSON_PHONE to salespersonPhone,
+            Fields.BUYER_NAME to contactName,
+            Fields.BUYER_PHONE to call.number
         )
         if (call.callType.equals("OUTGOING", ignoreCase = true)) {
-            metadata["callMadeAt"] = callTimeIso
+            metadata[Fields.FS_CALL_MADE_AT] = callTimeIso
         } else {
-            metadata["callReceivedAt"] = callTimeIso
+            metadata[Fields.FS_CALL_RECEIVED_AT] = callTimeIso
         }
         return metadata
     }
@@ -240,16 +238,8 @@ class FirestoreRepositoryImpl @Inject constructor(
         }
     }
 
-    override fun getFirebaseConfig(): FirebaseConfig? {
-        return firestoreService.getSavedConfig()
-    }
-
-    override fun saveFirebaseConfig(config: FirebaseConfig?) {
-        firestoreService.saveConfig(config)
-    }
-
-    override suspend fun testFirebaseConnection(config: FirebaseConfig?): Result<Unit> {
-        return firestoreService.testFirebaseConnection(config)
+    override suspend fun testFirebaseConnection(): Result<Unit> {
+        return firestoreService.testFirebaseConnection()
     }
 
     override fun getLastUploadError(): StateFlow<String?> {

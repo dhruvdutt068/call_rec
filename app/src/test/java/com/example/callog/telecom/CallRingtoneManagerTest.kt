@@ -3,7 +3,10 @@ package com.example.callog.telecom
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.net.FakeUri
+import com.example.callog.data.repository.RingtoneRepositoryImpl
 import com.example.callog.data.telecom.CallRingtoneManager
+import com.example.callog.data.telecom.DefaultRingtonePolicy
 import com.example.callog.data.telecom.RingtoneType
 import com.example.callog.domain.model.Lead
 import com.example.callog.domain.model.LeadPriority
@@ -159,6 +162,36 @@ class CallRingtoneManagerTest {
 
         ringtoneManager.stopRingtone()
         assertFalse(ringtoneManager.isRingtonePlaying)
+    }
+
+    @Test
+    fun testDefaultRingtonePolicy_ContactCustomRingtoneTakesPriorityOverLeadStatus() {
+        val fakeSharedPrefs = createFakeSharedPreferences(inMemoryPrefs)
+        val fakeContext = createFakeContext(fakeSharedPrefs)
+        val repo = RingtoneRepositoryImpl(fakeContext).apply {
+            uriParser = { FakeUri(it) }
+        }
+        val hotRingtoneUri = FakeUri("content://media/internal/audio/media/100")
+        val contactCustomUri = FakeUri("content://media/external/audio/media/777")
+        inMemoryPrefs["ringtone_lead_hot"] = hotRingtoneUri.toString()
+
+        val policy = DefaultRingtonePolicy(
+            ringtoneRepository = repo,
+            contactCustomRingtoneLookup = { number ->
+                if (number == "+919876543210") contactCustomUri else null
+            }
+        )
+
+        val person = Person(id = "p1", displayName = "Custom Caller")
+        val hotLead = Lead(id = "l1", personId = "p1", status = LeadStatus.HOT)
+
+        // When caller number has a ContactsContract custom ringtone, it overrides HOT lead ringtone
+        val resolvedWithCustom = policy.ringtoneFor(person, hotLead, "+919876543210")
+        assertEquals(contactCustomUri, resolvedWithCustom)
+
+        // When caller number does not have a ContactsContract custom ringtone, it falls back to HOT lead ringtone
+        val resolvedFallbackToHot = policy.ringtoneFor(person, hotLead, "+911111111111")
+        assertEquals(hotRingtoneUri, resolvedFallbackToHot)
     }
 
     // ── Fake Context and SharedPreferences helpers ───────────────

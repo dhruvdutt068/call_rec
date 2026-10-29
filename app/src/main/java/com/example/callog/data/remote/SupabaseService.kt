@@ -1,14 +1,13 @@
 package com.example.callog.data.remote
 
-import android.content.Context
 import android.util.Log
 import com.example.callog.core.config.SupabaseDefaults
+import com.example.callog.core.config.SupabaseDefaults.Fields
 import com.example.callog.core.diagnostics.DeveloperLogger
 import com.example.callog.data.local.entity.SalesCallEntity
 import com.example.callog.data.remote.model.SupabaseSalesCall
 import com.example.callog.data.repository.FirestoreRepositoryImpl
 import com.example.callog.domain.model.SupabaseConfig
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
@@ -17,125 +16,42 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import com.example.callog.core.config.EnvironmentConfigManager
-import com.example.callog.domain.model.AppEnvironment
-import com.example.callog.domain.provider.ActivePresetProvider
-import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class SupabaseService @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val environmentConfigManager: EnvironmentConfigManager,
-    private val activePresetProvider: ActivePresetProvider
+    private val supabaseConfig: SupabaseConfig
 ) {
     private val TAG = "SupabaseService"
 
-    @Volatile
-    private var currentClient: SupabaseClient? = null
-
-    init {
-        environmentConfigManager.addOnEnvironmentChangeListener {
-            invalidateClient()
+    private val supabaseClient: SupabaseClient by lazy {
+        require(supabaseConfig.isValid()) {
+            "Invalid Supabase configuration: URL must be a valid https://*.supabase.co endpoint and anon key must not be blank."
         }
-        activePresetProvider.addOnActivePresetChangeListener {
-            invalidateClient()
-        }
-    }
-
-    fun invalidateClient() {
-        currentClient = null
-        Log.d(TAG, "Supabase client invalidated due to environment/preset update.")
-    }
-
-    fun getSavedConfig(): SupabaseConfig? {
-        val env = environmentConfigManager.getActiveEnvironment()
-        val config = environmentConfigManager.getSupabaseConfig(env)
-        return if (config.url.isNotBlank() && config.apiKey.isNotBlank()) {
-            config
-        } else {
-            null
+        Log.d(TAG, "Initializing centralized SupabaseClient -> ${supabaseConfig.url}")
+        createSupabaseClient(
+            supabaseUrl = supabaseConfig.url,
+            supabaseKey = supabaseConfig.apiKey
+        ) {
+            install(Postgrest)
         }
     }
 
-    fun getActiveConfig(): SupabaseConfig {
-        val activePreset = activePresetProvider.activePresetFlow.value
-        if (activePreset != null && !activePreset.configuration.supabaseUrl.isNullOrBlank()) {
-            val secrets = runBlocking {
-                try {
-                    activePresetProvider.getActiveSecrets()
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            val defaultKey = if (activePreset.environment == com.example.callog.domain.model.preset.PresetEnvironment.PRODUCTION || 
-                activePreset.configuration.supabaseUrl == SupabaseDefaults.PROD_URL) {
-                SupabaseDefaults.PROD_ANON_KEY
-            } else {
-                SupabaseDefaults.DEV_ANON_KEY
-            }
-            val key = secrets?.supabaseAnonKey?.ifBlank { null } ?: defaultKey
-            return SupabaseConfig(activePreset.configuration.supabaseUrl.trim(), key.trim())
-        }
+    fun getActiveConfig(): SupabaseConfig = supabaseConfig
 
-        return environmentConfigManager.getActiveSupabaseConfig()
-    }
+    fun getClient(): SupabaseClient = supabaseClient
 
-    fun isCustomConfigActive(): Boolean {
-        val env = environmentConfigManager.getActiveEnvironment()
-        return environmentConfigManager.isCustomSupabaseConfig(env)
-    }
-
-    fun saveConfig(config: SupabaseConfig?, env: AppEnvironment = environmentConfigManager.getActiveEnvironment()) {
-        environmentConfigManager.saveSupabaseConfig(env, config)
-        invalidateClient()
-    }
-
-    fun resetToDefaults(env: AppEnvironment = environmentConfigManager.getActiveEnvironment()) {
-        saveConfig(null, env)
-    }
-
-    fun getClient(): SupabaseClient {
-        return currentClient ?: synchronized(this) {
-            currentClient ?: run {
-                val config = getActiveConfig()
-                Log.d(TAG, "Initializing SupabaseClient for environment: ${environmentConfigManager.getActiveEnvironment()} -> ${config.url}")
-                createSupabaseClient(
-                    supabaseUrl = config.url,
-                    supabaseKey = config.apiKey
-                ) {
-                    install(Postgrest)
-                }.also { currentClient = it }
-            }
-        }
-    }
-
-    suspend fun testSupabaseConnection(url: String, key: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun testSupabaseConnection(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val resolvedUrl = url.trim()
-            val defaultKey = if (resolvedUrl == SupabaseDefaults.PROD_URL ||
-                resolvedUrl.contains("nmhgdhehsfcootlqwumw", ignoreCase = true) ||
-                resolvedUrl.contains("vxineppqpqslqjqvnlzv", ignoreCase = true)) {
-                SupabaseDefaults.PROD_ANON_KEY
-            } else {
-                SupabaseDefaults.DEV_ANON_KEY
-            }
-            val resolvedKey = key.trim().ifBlank { defaultKey }
-
-            if (resolvedUrl.isBlank() || resolvedKey.isBlank()) {
-                return@withContext Result.failure(IllegalArgumentException("Supabase URL and API Key must not be blank"))
+            if (!supabaseConfig.isValid()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Supabase URL and API Key must be valid and non-blank")
+                )
             }
 
-            val testClient = createSupabaseClient(
-                supabaseUrl = resolvedUrl,
-                supabaseKey = resolvedKey
-            ) {
-                install(Postgrest)
-            }
-
-            // Test by attempting a select limit 1 on sales_calls table
-            testClient.from(SupabaseDefaults.TABLE_SALES_CALLS)
+            // Test connectivity using the centralized SupabaseClient instance
+            getClient().from(SupabaseDefaults.TABLE_SALES_CALLS)
                 .select {
                     limit(1)
                 }
@@ -165,13 +81,12 @@ class SupabaseService @Inject constructor(
 
             Log.i(TAG, "Syncing ${supabaseCalls.size} calls to Supabase in chunks (${getActiveConfig().url})...")
             
-            // Perform chunked bulk upsert to Supabase
             val chunkSize = 100
             val chunks = supabaseCalls.chunked(chunkSize)
             chunks.forEachIndexed { index, chunk ->
                 Log.d("SUPABASE", "Uploading chunk ${index + 1}/${chunks.size} (${chunk.size} calls) to Supabase")
                 getClient().from(SupabaseDefaults.TABLE_SALES_CALLS).upsert(chunk) {
-                    onConflict = "salesperson_phone,call_id"
+                    onConflict = "${Fields.SALESPERSON_PHONE},${Fields.CALL_ID}"
                 }
             }
             
@@ -222,7 +137,7 @@ class SupabaseService @Inject constructor(
                 )
             }
             getClient().from(SupabaseDefaults.TABLE_PEOPLE).upsert(supabasePeople) {
-                onConflict = "id"
+                onConflict = Fields.ID
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -249,7 +164,7 @@ class SupabaseService @Inject constructor(
 
             if (supabaseNumbers.isNotEmpty()) {
                 getClient().from(SupabaseDefaults.TABLE_PHONE_NUMBERS).upsert(supabaseNumbers) {
-                    onConflict = "normalized_number"
+                    onConflict = Fields.NORMALIZED_NUMBER
                 }
             }
             Result.success(Unit)
@@ -278,7 +193,7 @@ class SupabaseService @Inject constructor(
 
             if (supabaseAliases.isNotEmpty()) {
                 getClient().from(SupabaseDefaults.TABLE_CONTACT_ALIASES).upsert(supabaseAliases) {
-                    onConflict = "device_id,normalized_number"
+                    onConflict = "${Fields.DEVICE_ID},${Fields.NORMALIZED_NUMBER}"
                 }
             }
             Result.success(Unit)
@@ -302,7 +217,7 @@ class SupabaseService @Inject constructor(
                 )
             }
             getClient().from(SupabaseDefaults.TABLE_DEVICES).upsert(supabaseDevices) {
-                onConflict = "id"
+                onConflict = Fields.ID
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -351,7 +266,7 @@ class SupabaseService @Inject constructor(
                 )
             }
             getClient().from(SupabaseDefaults.TABLE_LEADS).upsert(supabaseLeads) {
-                onConflict = "id"
+                onConflict = Fields.ID
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -364,12 +279,12 @@ class SupabaseService @Inject constructor(
         return@withContext try {
             getClient().from(SupabaseDefaults.TABLE_LEADS).update(
                 mapOf(
-                    "status" to sanitizeLeadStatusForDb(status),
-                    "updated_at" to formatTimestamp(updatedAt)
+                    Fields.STATUS to sanitizeLeadStatusForDb(status),
+                    Fields.UPDATED_AT to formatTimestamp(updatedAt)
                 )
             ) {
                 filter {
-                    eq("id", leadId)
+                    eq(Fields.ID, leadId)
                 }
             }
             Result.success(Unit)
@@ -444,7 +359,7 @@ class SupabaseService @Inject constructor(
             val leads = getClient().from(SupabaseDefaults.TABLE_LEADS)
                 .select {
                     filter {
-                        eq("person_id", personId)
+                        eq(Fields.PERSON_ID, personId)
                     }
                     limit(1)
                 }
@@ -461,7 +376,7 @@ class SupabaseService @Inject constructor(
             val devices = getClient().from(SupabaseDefaults.TABLE_DEVICES)
                 .select {
                     filter {
-                        eq("device_identifier", identifier)
+                        eq(Fields.DEVICE_IDENTIFIER, identifier)
                     }
                     limit(1)
                 }
@@ -497,11 +412,10 @@ class SupabaseService @Inject constructor(
             val now = formatTimestamp(System.currentTimeMillis())
 
             if (norm.isNotBlank()) {
-                // 1. Check if canonical phone already exists in Supabase
                 val existingPhones = client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS)
                     .select {
                         filter {
-                            eq("normalized_number", norm)
+                            eq(Fields.NORMALIZED_NUMBER, norm)
                         }
                         limit(1)
                     }
@@ -512,7 +426,7 @@ class SupabaseService @Inject constructor(
                     val existingPeople = client.from(SupabaseDefaults.TABLE_PEOPLE)
                         .select {
                             filter {
-                                eq("id", existingPersonId)
+                                eq(Fields.ID, existingPersonId)
                             }
                             limit(1)
                         }
@@ -526,14 +440,13 @@ class SupabaseService @Inject constructor(
                             notes = notes?.trim()?.ifBlank { null } ?: existing.notes,
                             updatedAt = now
                         )
-                        client.from(SupabaseDefaults.TABLE_PEOPLE).upsert(updated) { onConflict = "id" }
+                        client.from(SupabaseDefaults.TABLE_PEOPLE).upsert(updated) { onConflict = Fields.ID }
                         Log.i(TAG, "Reused existing canonical person ${existing.id} for phone ${com.example.callog.core.utils.PhoneNumberNormalizer.mask(phone)}")
                         return@withContext Result.success(updated)
                     }
                 }
             }
 
-            // 2. If number is not in Supabase, create canonical Person and Phone record
             val personId = "P" + java.util.UUID.randomUUID().toString().replace("-", "").take(8).uppercase()
             val person = com.example.callog.data.remote.model.SupabasePerson(
                 id = personId,
@@ -556,7 +469,7 @@ class SupabaseService @Inject constructor(
                     createdAt = now
                 )
                 client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS).upsert(phoneRecord) {
-                    onConflict = "normalized_number"
+                    onConflict = Fields.NORMALIZED_NUMBER
                 }
             }
 
@@ -579,7 +492,7 @@ class SupabaseService @Inject constructor(
                 )
             )
             val rpcResult = client.postgrest.rpc(
-                function = "resolve_and_attach_contact",
+                function = SupabaseDefaults.RPC_RESOLVE_AND_ATTACH_CONTACT,
                 parameters = sanitizedRequest
             ).decodeAs<com.example.callog.data.remote.model.PersonResolutionResponse>()
 
@@ -596,9 +509,9 @@ class SupabaseService @Inject constructor(
             val stages = getClient().from(SupabaseDefaults.TABLE_LEAD_STAGES)
                 .select {
                     filter {
-                        eq("is_active", true)
+                        eq(Fields.IS_ACTIVE, true)
                     }
-                    order(column = "sort_order", order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                    order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadStage>()
             Result.success(stages)
@@ -613,9 +526,9 @@ class SupabaseService @Inject constructor(
             val statuses = getClient().from(SupabaseDefaults.TABLE_LEAD_STATUSES)
                 .select {
                     filter {
-                        eq("is_active", true)
+                        eq(Fields.IS_ACTIVE, true)
                     }
-                    order(column = "sort_order", order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                    order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadStatus>()
             Result.success(statuses)
@@ -631,10 +544,10 @@ class SupabaseService @Inject constructor(
                 .select {
                     if (stageId != null) {
                         filter {
-                            eq("fk_lead_stage", stageId)
+                            eq(Fields.FK_LEAD_STAGE, stageId)
                         }
                     }
-                    order(column = "updated_at", order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    order(column = Fields.UPDATED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                     limit(limit)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadMaster>()
@@ -650,12 +563,12 @@ class SupabaseService @Inject constructor(
             val now = formatTimestamp(System.currentTimeMillis())
             getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER).update(
                 mapOf(
-                    "fk_lead_stage" to newStageId,
-                    "updated_at" to now
+                    Fields.FK_LEAD_STAGE to newStageId,
+                    Fields.UPDATED_AT to now
                 )
             ) {
                 filter {
-                    eq("id", leadId)
+                    eq(Fields.ID, leadId)
                 }
             }
             Result.success(Unit)

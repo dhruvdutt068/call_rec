@@ -42,6 +42,7 @@ open class RingtoneController @Inject constructor(
     private var isPlaying = false
 
     protected var currentCallId: String? = null
+    protected var currentPhoneNumber: String? = null
     private var currentRingtoneUri: Uri? = null
     @Volatile
     private var isSilencedByUser: Boolean = false
@@ -120,6 +121,14 @@ open class RingtoneController @Inject constructor(
         get() = synchronized(lock) { isPlaying }
 
     /**
+     * Starts playing the ringtone associated with a specific [callId] and caller [phoneNumber].
+     */
+    open fun startRingtone(callId: String?, person: Person?, lead: Lead?, phoneNumber: String?) {
+        currentPhoneNumber = phoneNumber
+        startRingtone(callId, person, lead)
+    }
+
+    /**
      * Starts playing the ringtone associated with a specific [callId].
      * Sets the active [currentCallId] and delegates to [startRingtone].
      */
@@ -155,7 +164,7 @@ open class RingtoneController @Inject constructor(
             }
 
             val ringtoneUri = try {
-                ringtonePolicy.ringtoneFor(person, lead)
+                ringtonePolicy.ringtoneFor(person, lead, currentPhoneNumber)
             } catch (e: Throwable) {
                 Log.w(TAG, "Failed to resolve ringtone from policy for call $callId: ${e.message}", e)
                 null
@@ -277,6 +286,7 @@ open class RingtoneController @Inject constructor(
         synchronized(lock) {
             DeveloperLogger.info("RINGTONE_STOPPED", "Stopping ringtone and resetting state for call $currentCallId.")
             currentCallId = null
+            currentPhoneNumber = null
             currentRingtoneUri = null
             isSilencedByUser = false
             isPausedForTransientFocus = false

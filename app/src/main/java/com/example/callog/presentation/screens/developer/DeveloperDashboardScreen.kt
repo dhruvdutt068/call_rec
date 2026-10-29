@@ -18,8 +18,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.callog.core.constants.Constants
-import com.example.callog.domain.model.AppEnvironment
-import com.example.callog.presentation.components.EnvironmentSelectorCard
 import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
@@ -31,7 +29,6 @@ fun DeveloperDashboardScreen(
     onBackClick: () -> Unit,
     onNavigateToLogs: () -> Unit,
     onNavigateToRecordingDiagnostics: () -> Unit,
-    onNavigateToEnvironmentPresets: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler {
@@ -42,8 +39,6 @@ fun DeveloperDashboardScreen(
     val allCalls by viewModel.callLogs.collectAsState()
     val allSalesCalls by viewModel.allSalesCalls.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
-
-    val activeEnvironment by viewModel.activeEnvironment.collectAsState()
 
 
 
@@ -96,32 +91,6 @@ fun DeveloperDashboardScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Header Description
-            Text(
-                text = "Diagnostics & Environment Switcher",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = Slate50
-            )
-            Text(
-                text = "Easily toggle between your development/testing databases and client production instances without reinstalling.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Slate400
-            )
-
-            // Section: Cloud Environments
-            DashboardSectionHeader(title = "Cloud Environments")
-
-            // Environment Switcher
-            EnvironmentSelectorCard(
-                currentEnvironment = activeEnvironment,
-                onEnvironmentSelected = { newEnv ->
-                    if (newEnv != activeEnvironment) {
-                        viewModel.setEnvironment(newEnv)
-                    }
-                }
-            )
-
             // Section 1: Health & Sync Status Card
             DashboardSectionHeader(title = "Synchronization Health")
             GlassyCard(modifier = Modifier.fillMaxWidth()) {

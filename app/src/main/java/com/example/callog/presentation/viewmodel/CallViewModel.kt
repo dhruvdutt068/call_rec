@@ -8,8 +8,6 @@ import com.example.callog.data.local.entity.ReminderEntity
 import com.example.callog.data.local.entity.SalesCallEntity
 import com.example.callog.data.provider.ContactDto
 import com.example.callog.domain.model.CallLogEntry
-import com.example.callog.domain.model.FirebaseConfig
-import com.example.callog.domain.model.SupabaseConfig
 import com.example.callog.data.remote.SupabaseService
 import com.example.callog.domain.repository.CallRepository
 import com.example.callog.domain.repository.FirestoreRepository
@@ -55,26 +53,8 @@ class CallViewModel @Inject constructor(
     private val supabaseService: SupabaseService,
     private val personRepository: com.example.callog.domain.repository.PersonRepository,
     private val conversationRepository: com.example.callog.domain.repository.ConversationRepository,
-    private val callSessionManager: com.example.callog.domain.service.CallSessionManager,
-    private val environmentConfigManager: com.example.callog.core.config.EnvironmentConfigManager
+    private val callSessionManager: com.example.callog.domain.service.CallSessionManager
 ) : ViewModel() {
-
-    val activeEnvironment: StateFlow<com.example.callog.domain.model.AppEnvironment> = environmentConfigManager.activeEnvironment
-
-    fun setEnvironment(env: com.example.callog.domain.model.AppEnvironment) {
-        environmentConfigManager.setActiveEnvironment(env)
-        // FirestoreService and SupabaseService react automatically via their
-        // registered EnvironmentConfigManager listeners — no manual reload needed.
-        DeveloperLogger.info("CallViewModel", "Active environment switched to: ${env.label}")
-    }
-
-    fun getSupabaseConfigForEnv(env: com.example.callog.domain.model.AppEnvironment): SupabaseConfig {
-        return environmentConfigManager.getSupabaseConfig(env)
-    }
-
-    fun getFirebaseConfigForEnv(env: com.example.callog.domain.model.AppEnvironment): FirebaseConfig? {
-        return environmentConfigManager.getFirebaseConfig(env)
-    }
 
     val activeCallSession: StateFlow<com.example.callog.domain.call.CallSessionState?> = callSessionManager.activeCallSession
     val callSessions: StateFlow<List<com.example.callog.domain.call.CallSessionState>> = callSessionManager.callSessions
@@ -237,12 +217,6 @@ class CallViewModel @Inject constructor(
     private val _contactsSyncStatus = MutableStateFlow<String?>("IDLE") // "IDLE", "SYNCING", "SUCCESS", "ERROR:<msg>"
     val contactsSyncStatus = _contactsSyncStatus.asStateFlow()
 
-    private val _firebaseConfig = MutableStateFlow<FirebaseConfig?>(null)
-    val firebaseConfig = _firebaseConfig.asStateFlow()
-
-    private val _supabaseConfig = MutableStateFlow<SupabaseConfig?>(null)
-    val supabaseConfig = _supabaseConfig.asStateFlow()
-
     private val _supabaseConnectionStatus = MutableStateFlow<String?>(null) // null/idle, "TESTING", "SUCCESS", "FAILED:<error>"
     val supabaseConnectionStatus = _supabaseConnectionStatus.asStateFlow()
 
@@ -362,8 +336,7 @@ class CallViewModel @Inject constructor(
 
     init {
         loadContacts()
-        loadFirebaseConfig()
-        loadSupabaseConfig()
+        loadDeviceConfig()
         syncLogs()
         populateSalesCalls()
         loadSimConfigurations()
@@ -434,8 +407,7 @@ class CallViewModel @Inject constructor(
         }
     }
 
-    private fun loadFirebaseConfig() {
-        _firebaseConfig.value = firestoreRepository.getFirebaseConfig()
+    private fun loadDeviceConfig() {
         _devicePhoneNumber.value = firestoreRepository.getDevicePhoneNumber()
         _deviceOwnerName.value = firestoreRepository.getDeviceOwnerName()
         _customRecordingPath.value = firestoreRepository.getCustomRecordingPath()
@@ -487,12 +459,6 @@ class CallViewModel @Inject constructor(
         }
     }
 
-    fun saveFirebaseConfig(config: FirebaseConfig?) {
-        firestoreRepository.saveFirebaseConfig(config)
-        _firebaseConfig.value = config
-        _connectionStatus.value = null
-    }
-
     fun saveDevicePhoneNumber(number: String) {
         firestoreRepository.saveDevicePhoneNumber(number)
         _devicePhoneNumber.value = number
@@ -502,21 +468,18 @@ class CallViewModel @Inject constructor(
     fun saveDeviceOwnerName(name: String) {
         firestoreRepository.saveDeviceOwnerName(name)
         _deviceOwnerName.value = name
+        populateSalesCalls()
     }
 
     fun saveCustomRecordingPath(path: String) {
         firestoreRepository.saveCustomRecordingPath(path)
         _customRecordingPath.value = path
     }
-
-    fun testAndSaveFirebaseConfig(config: FirebaseConfig, env: com.example.callog.domain.model.AppEnvironment = activeEnvironment.value) {
+    fun testFirebaseConnection() {
         viewModelScope.launch {
             _connectionStatus.value = "TESTING"
-            val result = firestoreRepository.testFirebaseConnection(config)
+            val result = firestoreRepository.testFirebaseConnection()
             if (result.isSuccess) {
-                firestoreRepository.saveFirebaseConfig(config)
-                environmentConfigManager.saveFirebaseConfig(env, config)
-                _firebaseConfig.value = config
                 _connectionStatus.value = "SUCCESS"
             } else {
                 val errorMsg = result.exceptionOrNull()?.message ?: "Unknown error"
@@ -525,50 +488,10 @@ class CallViewModel @Inject constructor(
         }
     }
 
-    fun resetFirebaseConfig(env: com.example.callog.domain.model.AppEnvironment = activeEnvironment.value) {
-        environmentConfigManager.saveFirebaseConfig(env, null)
-        firestoreRepository.saveFirebaseConfig(null)
-        _firebaseConfig.value = null
-        _connectionStatus.value = null
-    }
-
-    fun loadSupabaseConfig() {
-        _supabaseConfig.value = supabaseService.getSavedConfig()
-    }
-
-    fun saveSupabaseConfig(config: SupabaseConfig?, env: com.example.callog.domain.model.AppEnvironment = activeEnvironment.value) {
-        supabaseService.saveConfig(config, env)
-        _supabaseConfig.value = supabaseService.getSavedConfig()
-        _supabaseConnectionStatus.value = null
-    }
-
-    fun resetSupabaseConfig(env: com.example.callog.domain.model.AppEnvironment = activeEnvironment.value) {
-        supabaseService.resetToDefaults(env)
-        _supabaseConfig.value = supabaseService.getSavedConfig()
-        _supabaseConnectionStatus.value = null
-    }
-
-    fun testAndSaveSupabaseConfig(url: String, key: String, env: com.example.callog.domain.model.AppEnvironment = activeEnvironment.value) {
-        viewModelScope.launch {
-            _supabaseConnectionStatus.value = "TESTING"
-            val result = supabaseService.testSupabaseConnection(url, key)
-            if (result.isSuccess) {
-                val config = SupabaseConfig(url, key)
-                supabaseService.saveConfig(config, env)
-                _supabaseConfig.value = supabaseService.getSavedConfig()
-                _supabaseConnectionStatus.value = "SUCCESS"
-            } else {
-                val errorMsg = result.exceptionOrNull()?.message ?: "Unknown error"
-                _supabaseConnectionStatus.value = "FAILED:$errorMsg"
-            }
-        }
-    }
-
     fun testDefaultSupabaseConnection() {
         viewModelScope.launch {
             _supabaseConnectionStatus.value = "TESTING"
-            val active = supabaseService.getActiveConfig()
-            val result = supabaseService.testSupabaseConnection(active.url, active.apiKey)
+            val result = supabaseService.testSupabaseConnection()
             if (result.isSuccess) {
                 _supabaseConnectionStatus.value = "SUCCESS"
             } else {
