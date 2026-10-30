@@ -21,9 +21,15 @@ import com.example.callog.data.local.entity.*
         ContactAliasEntity::class,
         LeadEntity::class,
         ConversationEntity::class,
-        ConversationMessageEntity::class
+        ConversationMessageEntity::class,
+        LeadMasterEntity::class,
+        LeadStageEntity::class,
+        LeadStatusEntity::class,
+        LeadTaskEntity::class,
+        LeadNoteEntity::class,
+        SyncCursorEntity::class
     ],
-    version = 24,
+    version = 27,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -38,4 +44,9 @@ abstract class CallVaultDatabase : RoomDatabase() {
     abstract fun personDao(): PersonDao
     abstract fun leadDao(): LeadDao
     abstract fun conversationDao(): ConversationDao
+    abstract fun leadMasterDao(): LeadMasterDao
+    abstract fun leadStageDao(): LeadStageDao
+    abstract fun leadStatusDao(): LeadStatusDao
+    abstract fun leadTaskDao(): LeadTaskDao
+    abstract fun leadNoteDao(): LeadNoteDao
 }

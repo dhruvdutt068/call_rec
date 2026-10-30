@@ -226,11 +226,8 @@ class CallRepositoryImpl @Inject constructor(
                 }
             }
 
-            // Scan, match, and upload recordings to GCS
+            // Scan, match, and link recordings locally
             recordingRepository.get().scanRecordings()
-
-            // Trigger incremental synchronization of all pending call metadata to Firestore
-            firestoreRepository.get().syncPendingCalls()
         } catch (e: Exception) {
             Log.e("CallRepositoryImpl", "Error syncing call logs", e)
         }

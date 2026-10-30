@@ -16,12 +16,19 @@ import com.example.callog.domain.usecase.ResolveAndAttachContactUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,6 +44,27 @@ class PersonRepositoryImpl @Inject constructor(
     private val supabaseService: SupabaseService,
     private val resolveAndAttachContactUseCase: ResolveAndAttachContactUseCase
 ) : PersonRepository {
+
+    companion object {
+        const val SYNC_ENTITY_GLOBAL_CONTACTS = "GLOBAL_CONTACTS"
+        const val DEFAULT_PAGE_SIZE = 100
+        const val TOMBSTONE_RETENTION_MS = 30L * 24 * 60 * 60 * 1000 // 30 days
+    }
+
+    private val syncMutex = Mutex()
+    private val isSyncing = AtomicBoolean(false)
+    private val isPending = AtomicBoolean(false)
+
+    private val _syncState = MutableStateFlow<ContactSyncState>(ContactSyncState.Idle)
+    override fun getSyncStateFlow(): StateFlow<ContactSyncState> = _syncState.asStateFlow()
+
+    override suspend fun getLastSyncTimestamp(): Long? = withContext(Dispatchers.IO) {
+        personDao.getSyncCursor(SYNC_ENTITY_GLOBAL_CONTACTS)?.lastSyncCompletedAt
+    }
+
+    override suspend fun resetSyncCursor() = withContext(Dispatchers.IO) {
+        personDao.clearSyncCursor(SYNC_ENTITY_GLOBAL_CONTACTS)
+    }
 
     override fun getPersonByIdFlow(id: String): Flow<Person?> {
         return personDao.getPersonWithDetailsByIdFlow(id).map { it?.toDomain() }
@@ -281,18 +309,22 @@ class PersonRepositoryImpl @Inject constructor(
                 syncStatus = "SYNCED"
             )).copy(updatedAt = System.currentTimeMillis(), syncStatus = "SYNCED")
 
+            // Check if alias or phone was previously linked to a temporary local offline personId
+            val existingPhoneRecord = personDao.findPhoneNumberByNormalized(normalizedNumber)
+            val oldPersonId = existingAlias?.personId ?: existingPhoneRecord?.personId
+
             // 2. Attach phone numbers
             val phoneEntities = mutableListOf<PhoneNumberEntity>()
             contact.phoneNumbers.forEachIndexed { index, rawPhone ->
                 val norm = PhoneNumberNormalizer.normalize(rawPhone)
                 if (norm.isNotEmpty()) {
-                    val existingPhoneRecord = personDao.findPhoneNumberByNormalized(norm)
+                    val existingPhone = if (norm == normalizedNumber) existingPhoneRecord else personDao.findPhoneNumberByNormalized(norm)
                     val phoneEntity = PhoneNumberEntity(
-                        id = if (index == 0 && res.phoneNumberId != null) res.phoneNumberId else (existingPhoneRecord?.id ?: UUID.randomUUID().toString()),
+                        id = if (index == 0 && res.phoneNumberId != null) res.phoneNumberId else (existingPhone?.id ?: UUID.randomUUID().toString()),
                         personId = res.personId,
                         phoneNumber = rawPhone,
                         normalizedNumber = norm,
-                        phoneType = if (index == 0) "PRIMARY" else (existingPhoneRecord?.phoneType ?: "OTHER"),
+                        phoneType = if (index == 0) "PRIMARY" else (existingPhone?.phoneType ?: "OTHER"),
                         isPrimary = index == 0,
                         syncStatus = "SYNCED"
                     )
@@ -316,8 +348,7 @@ class PersonRepositoryImpl @Inject constructor(
             // Atomic insert within a single database transaction to prevent UI invalidation storms
             personDao.insertPersonWithDetails(personEntity, phoneEntities, aliasEntity)
 
-            // If alias was previously linked to a temporary local offline personId, merge & delete the stale person
-            val oldPersonId = existingAlias?.personId
+            // If alias or phone was previously linked to a temporary local offline personId, merge & delete the stale person
             if (oldPersonId != null && oldPersonId != res.personId) {
                 mergeAndCleanupStalePerson(oldPersonId, res.personId)
             }
@@ -354,180 +385,19 @@ class PersonRepositoryImpl @Inject constructor(
     }
 
     override suspend fun syncGlobalContactsFromSupabase(): Result<List<Person>> = withContext(Dispatchers.IO) {
-        return@withContext try {
-            // 1. Fetch remote resources concurrently
-            val (remotePeopleResult, remoteDevicesResult, remotePhonesResult, remoteAliasesResult, remoteLeadsResult) = coroutineScope {
-                val peopleDeferred = async { supabaseService.fetchGlobalPeople() }
-                val devicesDeferred = async { supabaseService.fetchGlobalDevices() }
-                val phonesDeferred = async { supabaseService.fetchGlobalPhoneNumbers() }
-                val aliasesDeferred = async { supabaseService.fetchGlobalContactAliases() }
-                val leadsDeferred = async { supabaseService.fetchGlobalLeads() }
+        val deltaResult = syncGlobalContactsDelta(forceFull = false)
+        if (deltaResult.isFailure) {
+            val err = deltaResult.exceptionOrNull() ?: Exception("Global delta sync failed")
+            DeveloperLogger.error("PersonRepositoryImpl", "Delta sync failed: ${err.message}", exception = err)
+            return@withContext Result.failure(err)
+        }
 
-                listOf(
-                    peopleDeferred.await(),
-                    devicesDeferred.await(),
-                    phonesDeferred.await(),
-                    aliasesDeferred.await(),
-                    leadsDeferred.await()
-                )
-            }
-
-            @Suppress("UNCHECKED_CAST")
-            val remotePeople = (remotePeopleResult as Result<List<com.example.callog.data.remote.model.SupabasePerson>>).getOrNull()
-                ?: return@withContext Result.failure(remotePeopleResult.exceptionOrNull() ?: Exception("Failed to fetch people from Supabase"))
-
-            @Suppress("UNCHECKED_CAST")
-            val remoteDevices = (remoteDevicesResult as Result<List<com.example.callog.data.remote.model.SupabaseDevice>>).getOrNull() ?: emptyList()
-            @Suppress("UNCHECKED_CAST")
-            val remotePhones = (remotePhonesResult as Result<List<com.example.callog.data.remote.model.SupabasePhoneNumber>>).getOrNull() ?: emptyList()
-            @Suppress("UNCHECKED_CAST")
-            val remoteAliases = (remoteAliasesResult as Result<List<com.example.callog.data.remote.model.SupabaseContactAlias>>).getOrNull() ?: emptyList()
-            @Suppress("UNCHECKED_CAST")
-            val remoteLeads = (remoteLeadsResult as Result<List<com.example.callog.data.remote.model.SupabaseLead>>).getOrNull() ?: emptyList()
-
-            // Track existing and new IDs in memory to avoid redundant queries and satisfy foreign keys
-            val knownDeviceIds = (personDao.getAllDevices().map { it.id } + remoteDevices.map { it.id }).toMutableSet()
-            val knownPersonIds = (personDao.getAllPeopleWithDetails().map { it.person.id } + remotePeople.map { it.id }).toMutableSet()
-
-            val devicesToInsert = mutableListOf<DeviceEntity>()
-            for (d in remoteDevices) {
-                devicesToInsert.add(
-                    DeviceEntity(
-                        id = d.id,
-                        deviceName = d.deviceName,
-                        devicePhone = d.devicePhone,
-                        deviceIdentifier = d.deviceIdentifier,
-                        createdAt = parseTimestamp(d.createdAt),
-                        updatedAt = parseTimestamp(d.updatedAt),
-                        lastSyncAt = d.lastSyncAt?.let { parseTimestamp(it) }
-                    )
-                )
-            }
-
-            val peopleToInsert = mutableListOf<PersonEntity>()
-            for (p in remotePeople) {
-                val cleanName = p.displayName.trim().let { if (it == "." || it.isBlank()) "Unknown Contact" else it }
-                peopleToInsert.add(
-                    PersonEntity(
-                        id = p.id,
-                        displayName = cleanName,
-                        companyName = p.companyName?.trim()?.ifBlank { null },
-                        notes = p.notes?.trim()?.ifBlank { null },
-                        createdAt = parseTimestamp(p.createdAt),
-                        updatedAt = parseTimestamp(p.updatedAt),
-                        syncStatus = "SYNCED"
-                    )
-                )
-            }
-
-            val phoneNumbersToInsert = mutableListOf<PhoneNumberEntity>()
-            for (ph in remotePhones) {
-                if (!knownPersonIds.contains(ph.personId)) {
-                    peopleToInsert.add(
-                        PersonEntity(
-                            id = ph.personId,
-                            displayName = "Unknown Contact",
-                            createdAt = parseTimestamp(ph.createdAt),
-                            updatedAt = parseTimestamp(ph.createdAt),
-                            syncStatus = "SYNCED"
-                        )
-                    )
-                    knownPersonIds.add(ph.personId)
-                }
-                phoneNumbersToInsert.add(
-                    PhoneNumberEntity(
-                        id = ph.id,
-                        personId = ph.personId,
-                        phoneNumber = ph.phoneNumber,
-                        normalizedNumber = ph.normalizedNumber,
-                        phoneType = ph.phoneType,
-                        isPrimary = ph.isPrimary,
-                        createdAt = parseTimestamp(ph.createdAt),
-                        syncStatus = "SYNCED"
-                    )
-                )
-            }
-
-            val aliasesToInsert = mutableListOf<ContactAliasEntity>()
-            for (al in remoteAliases) {
-                if (!knownPersonIds.contains(al.personId)) {
-                    val cleanAliasName = al.aliasName.trim().let { if (it == "." || it.isBlank()) "Unknown Contact" else it }
-                    peopleToInsert.add(
-                        PersonEntity(
-                            id = al.personId,
-                            displayName = cleanAliasName,
-                            createdAt = parseTimestamp(al.createdAt),
-                            updatedAt = parseTimestamp(al.createdAt),
-                            syncStatus = "SYNCED"
-                        )
-                    )
-                    knownPersonIds.add(al.personId)
-                }
-                if (!knownDeviceIds.contains(al.deviceId)) {
-                    devicesToInsert.add(
-                        DeviceEntity(
-                            id = al.deviceId,
-                            deviceName = "Synced Device",
-                            devicePhone = al.phoneNumber,
-                            deviceIdentifier = al.deviceId,
-                            createdAt = parseTimestamp(al.createdAt),
-                            updatedAt = parseTimestamp(al.createdAt)
-                        )
-                    )
-                    knownDeviceIds.add(al.deviceId)
-                }
-                val cleanAliasName = al.aliasName.trim().let { if (it == "." || it.isBlank()) "Unknown Contact" else it }
-                aliasesToInsert.add(
-                    ContactAliasEntity(
-                        id = al.id,
-                        personId = al.personId,
-                        deviceId = al.deviceId,
-                        androidContactId = al.androidContactId,
-                        aliasName = cleanAliasName,
-                        phoneNumber = al.phoneNumber,
-                        normalizedNumber = al.normalizedNumber,
-                        createdAt = parseTimestamp(al.createdAt),
-                        syncStatus = "SYNCED"
-                    )
-                )
-            }
-
-            val leadsToInsert = mutableListOf<LeadEntity>()
-            for (l in remoteLeads) {
-                val existingLocal = leadDao.getLeadByPersonId(l.personId)
-                val remoteUpdatedAt = parseTimestamp(l.updatedAt)
-                if (existingLocal != null) {
-                    if (existingLocal.syncStatus == "PENDING" && existingLocal.updatedAt > remoteUpdatedAt) {
-                        DeveloperLogger.info(
-                            "STALE_LEAD_UPDATE_REJECTED",
-                            "Rejected remote lead ${l.id} for person ${l.personId}: local pending change is newer"
-                        )
-                        continue
-                    }
-                    if (existingLocal.updatedAt > remoteUpdatedAt) {
-                        DeveloperLogger.info(
-                            "STALE_LEAD_UPDATE_REJECTED",
-                            "Rejected remote lead ${l.id} for person ${l.personId}: local record is newer (${existingLocal.updatedAt} > $remoteUpdatedAt)"
-                        )
-                        continue
-                    }
-                    if (existingLocal.id != l.id) {
-                        leadDao.deleteLeadById(existingLocal.id)
-                    }
-                }
-                if (!knownPersonIds.contains(l.personId)) {
-                    peopleToInsert.add(
-                        PersonEntity(
-                            id = l.personId,
-                            displayName = "Unknown Contact",
-                            createdAt = parseTimestamp(l.createdAt),
-                            updatedAt = remoteUpdatedAt,
-                            syncStatus = "SYNCED"
-                        )
-                    )
-                    knownPersonIds.add(l.personId)
-                }
-                leadsToInsert.add(
+        // Also refresh global leads as before
+        try {
+            val leadsRes = supabaseService.fetchGlobalLeads()
+            val leads = leadsRes.getOrNull()
+            if (!leads.isNullOrEmpty()) {
+                val leadsToInsert = leads.map { l ->
                     LeadEntity(
                         id = l.id,
                         personId = l.personId,
@@ -542,34 +412,277 @@ class PersonRepositoryImpl @Inject constructor(
                         isArchived = l.isArchived,
                         archivedAt = l.archivedAt?.let { parseTimestamp(it) },
                         createdAt = parseTimestamp(l.createdAt),
-                        updatedAt = remoteUpdatedAt,
+                        updatedAt = parseTimestamp(l.updatedAt),
                         syncStatus = "SYNCED"
                     )
-                )
-            }
-
-            // Perform batch Room insertions
-            if (devicesToInsert.isNotEmpty()) {
-                personDao.insertDevices(devicesToInsert.distinctBy { it.id })
-            }
-            if (peopleToInsert.isNotEmpty()) {
-                personDao.insertPeople(peopleToInsert.distinctBy { it.id })
-            }
-            if (phoneNumbersToInsert.isNotEmpty()) {
-                personDao.insertPhoneNumbers(phoneNumbersToInsert.distinctBy { it.id })
-            }
-            if (aliasesToInsert.isNotEmpty()) {
-                personDao.insertAliases(aliasesToInsert.distinctBy { it.id })
-            }
-            if (leadsToInsert.isNotEmpty()) {
+                }
                 leadDao.insertLeads(leadsToInsert.distinctBy { it.id })
             }
-
-            val allPeople = getAllPeople()
-            Result.success(allPeople)
         } catch (e: Exception) {
-            DeveloperLogger.error("PersonRepositoryImpl", "Error syncing global contacts from Supabase: ${e.message}")
-            Result.failure(e)
+            DeveloperLogger.warning("LEAD_SYNC_NON_FATAL", "Non-fatal error updating leads: ${e.message}")
+        }
+
+        Result.success(getAllPeople())
+    }
+
+    override suspend fun syncGlobalContactsDelta(forceFull: Boolean): Result<SyncResult> = withContext(Dispatchers.IO) {
+        if (isSyncing.get()) {
+            isPending.set(true)
+            DeveloperLogger.info("SYNC_COORDINATOR", "Sync already running; single-flight SYNC_PENDING queued.")
+            return@withContext Result.success(SyncResult(0, 0, 0, false, 0L))
+        }
+
+        syncMutex.withLock {
+            isSyncing.set(true)
+            var overallSynced = 0
+            var overallDeleted = 0
+            var overallPages = 0
+            val startTime = System.currentTimeMillis()
+
+            try {
+                do {
+                    isPending.set(false)
+                    val passResult = executeDeltaSyncPass(forceFull = forceFull && overallPages == 0)
+                    if (passResult.isFailure) {
+                        val error = passResult.exceptionOrNull() ?: Exception("Sync pass failed")
+                        val syncError = classifyError(error)
+                        val retryable = supabaseService.isRetryableException(error)
+                        _syncState.value = ContactSyncState.Failed(syncError, retryable)
+                        return@withContext Result.failure(error)
+                    }
+                    val res = passResult.getOrThrow()
+                    overallSynced += res.syncedCount
+                    overallDeleted += res.deletedCount
+                    overallPages += res.pagesCount
+                } while (isPending.get())
+
+                val duration = System.currentTimeMillis() - startTime
+                val finalResult = SyncResult(
+                    syncedCount = overallSynced,
+                    deletedCount = overallDeleted,
+                    pagesCount = overallPages,
+                    hasMore = false,
+                    durationMs = duration
+                )
+                _syncState.value = ContactSyncState.Success(overallSynced, overallDeleted, duration)
+                DeveloperLogger.success("GLOBAL_DELTA_SYNC_COMPLETE", "Delta sync completed: $overallSynced contacts upserted, $overallDeleted deleted across $overallPages pages in ${duration}ms.")
+                Result.success(finalResult)
+            } finally {
+                isSyncing.set(false)
+            }
+        }
+    }
+
+    private suspend fun executeDeltaSyncPass(forceFull: Boolean): Result<SyncResult> {
+        _syncState.value = ContactSyncState.Syncing("Reading local checkpoint...", 0)
+        val savedCursor = personDao.getSyncCursor(SYNC_ENTITY_GLOBAL_CONTACTS)
+
+        // Stale cursor boundary / tombstone retention window check:
+        val now = System.currentTimeMillis()
+        val isStale = savedCursor != null && (now - savedCursor.lastSyncCompletedAt > TOMBSTONE_RETENTION_MS)
+
+        val shouldFullSync = forceFull || savedCursor == null || savedCursor.requiresFullSync || isStale
+        if (shouldFullSync) {
+            DeveloperLogger.info("DELTA_SYNC_INITIAL", "Executing full initial contact synchronization (forceFull=$forceFull, isStale=$isStale).")
+            if (forceFull || isStale) {
+                personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
+            }
+        }
+
+        var currentSinceUpdatedAt: String? = if (shouldFullSync) null else formatTimestamp(savedCursor!!.lastUpdatedAt)
+        var currentSinceId: String? = if (shouldFullSync) null else savedCursor!!.lastId
+        var pageIndex = 0
+        var totalUpserted = 0
+        var totalDeleted = 0
+        var hasMore = true
+
+        while (hasMore) {
+            pageIndex++
+            _syncState.value = ContactSyncState.Syncing("Fetching contacts page $pageIndex...", pageIndex)
+
+            // Bounded retry with exponential backoff & jitter for HTTP 429 rate limiting
+            var attempt = 0
+            var pageResponse: com.example.callog.data.remote.model.SupabaseDeltaResponse? = null
+            var lastFetchError: Throwable? = null
+
+            while (attempt < 3 && pageResponse == null) {
+                attempt++
+                val fetchResult = supabaseService.fetchContactsDelta(
+                    sinceUpdatedAt = currentSinceUpdatedAt,
+                    sinceId = currentSinceId,
+                    pageSize = DEFAULT_PAGE_SIZE
+                )
+                if (fetchResult.isSuccess) {
+                    pageResponse = fetchResult.getOrThrow()
+                } else {
+                    lastFetchError = fetchResult.exceptionOrNull()
+                    if (supabaseService.isRateLimitException(lastFetchError ?: Exception())) {
+                        val backoffMs = (1000L * (1 shl (attempt - 1))) + (0..500).random()
+                        DeveloperLogger.warning("RATE_LIMIT_BACKOFF", "Supabase HTTP 429 received on page $pageIndex. Backing off ${backoffMs}ms (attempt $attempt/3).")
+                        delay(backoffMs)
+                    } else if (supabaseService.isAuthExpiredException(lastFetchError ?: Exception())) {
+                        DeveloperLogger.warning("AUTH_EXPIRED_RETRY", "Supabase auth session expired on page $pageIndex. Invalidating client & retrying.")
+                        supabaseService.invalidateClient()
+                    } else {
+                        break
+                    }
+                }
+            }
+
+            if (pageResponse == null) {
+                val err = lastFetchError ?: Exception("Failed to fetch delta page $pageIndex")
+                DeveloperLogger.error("DELTA_PAGE_FETCH_FAILED", "Failed fetching delta page $pageIndex: ${err.message}")
+                return Result.failure(err)
+            }
+
+            // Stale cursor indicated by server:
+            if (pageResponse.requiresFullSync) {
+                DeveloperLogger.warning("SERVER_STALE_CURSOR", "Server indicated tombstone retention boundary exceeded. Resetting cache & starting initial sync.")
+                personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
+                currentSinceUpdatedAt = null
+                currentSinceId = null
+                pageIndex = 0
+                continue
+            }
+
+            val contacts = pageResponse.contacts
+            if (contacts.isEmpty()) {
+                hasMore = false
+                val serverTs = parseTimestamp(pageResponse.serverTimestamp)
+                val lastUp = savedCursor?.lastUpdatedAt ?: serverTs
+                val lastId = savedCursor?.lastId ?: ""
+                personDao.saveSyncCursor(
+                    SyncCursorEntity(
+                        entityType = SYNC_ENTITY_GLOBAL_CONTACTS,
+                        lastUpdatedAt = lastUp,
+                        lastId = lastId,
+                        serverTimestamp = serverTs,
+                        lastSyncCompletedAt = System.currentTimeMillis(),
+                        requiresFullSync = false
+                    )
+                )
+                break
+            }
+
+            // Extract and validate batch entities
+            val peopleToUpsert = mutableListOf<PersonEntity>()
+            val phonesToUpsert = mutableListOf<PhoneNumberEntity>()
+            val aliasesToUpsert = mutableListOf<ContactAliasEntity>()
+            val peopleIdsToDelete = mutableListOf<String>()
+
+            for (c in contacts) {
+                if (c.deletedAt != null) {
+                    peopleIdsToDelete.add(c.id)
+                    totalDeleted++
+                } else {
+                    val pUpdatedAt = parseTimestamp(c.updatedAt)
+                    peopleToUpsert.add(
+                        PersonEntity(
+                            id = c.id,
+                            displayName = c.displayName.trim().ifBlank { "Unknown Contact" },
+                            companyName = c.companyName?.trim()?.ifBlank { null },
+                            notes = c.notes?.trim()?.ifBlank { null },
+                            createdAt = parseTimestamp(c.createdAt),
+                            updatedAt = pUpdatedAt,
+                            syncStatus = "SYNCED",
+                            deletedAt = null
+                        )
+                    )
+                    totalUpserted++
+
+                    for (pn in c.phoneNumbers) {
+                        val norm = PhoneNumberNormalizer.normalize(pn.normalizedNumber.ifBlank { pn.phoneNumber })
+                        if (norm.isNotBlank()) {
+                            phonesToUpsert.add(
+                                PhoneNumberEntity(
+                                    id = pn.id,
+                                    personId = c.id,
+                                    phoneNumber = pn.phoneNumber,
+                                    normalizedNumber = norm,
+                                    phoneType = pn.phoneType,
+                                    isPrimary = pn.isPrimary,
+                                    createdAt = parseTimestamp(pn.createdAt),
+                                    syncStatus = "SYNCED",
+                                    updatedAt = pn.updatedAt?.let { parseTimestamp(it) } ?: pUpdatedAt,
+                                    deletedAt = pn.deletedAt?.let { parseTimestamp(it) }
+                                )
+                            )
+                        }
+                    }
+
+                    for (al in c.aliases) {
+                        val norm = PhoneNumberNormalizer.normalize(al.normalizedNumber.ifBlank { al.phoneNumber })
+                        if (norm.isNotBlank()) {
+                            aliasesToUpsert.add(
+                                ContactAliasEntity(
+                                    id = al.id,
+                                    personId = c.id,
+                                    deviceId = al.deviceId,
+                                    androidContactId = al.androidContactId,
+                                    aliasName = al.aliasName.trim().ifBlank { "Unknown Contact" },
+                                    phoneNumber = al.phoneNumber,
+                                    normalizedNumber = norm,
+                                    createdAt = parseTimestamp(al.createdAt),
+                                    syncStatus = "SYNCED",
+                                    updatedAt = al.updatedAt?.let { parseTimestamp(it) } ?: pUpdatedAt,
+                                    deletedAt = al.deletedAt?.let { parseTimestamp(it) }
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            val pageCursor = pageResponse.nextCursor
+            val checkpointUpdatedAt = if (pageCursor != null) parseTimestamp(pageCursor.updatedAt) else (peopleToUpsert.lastOrNull()?.updatedAt ?: System.currentTimeMillis())
+            val checkpointId = pageCursor?.id ?: (peopleToUpsert.lastOrNull()?.id ?: "")
+            val serverTimestamp = parseTimestamp(pageResponse.serverTimestamp)
+
+            val newCursor = SyncCursorEntity(
+                entityType = SYNC_ENTITY_GLOBAL_CONTACTS,
+                lastUpdatedAt = checkpointUpdatedAt,
+                lastId = checkpointId,
+                serverTimestamp = serverTimestamp,
+                lastSyncCompletedAt = System.currentTimeMillis(),
+                requiresFullSync = false
+            )
+
+            // Atomic Room batch application: data commit + cursor checkpoint in single transaction
+            try {
+                personDao.applySyncBatch(
+                    peopleToUpsert = peopleToUpsert.distinctBy { it.id },
+                    phoneNumbersToUpsert = phonesToUpsert.distinctBy { it.normalizedNumber },
+                    aliasesToUpsert = aliasesToUpsert.distinctBy { "${it.deviceId}_${it.androidContactId}_${it.normalizedNumber}" },
+                    peopleIdsToDelete = peopleIdsToDelete,
+                    cursor = newCursor
+                )
+                DeveloperLogger.info("DELTA_PAGE_COMMITTED", "Committed page $pageIndex (${contacts.size} records) to Room. Next cursor: (updated_at=$checkpointUpdatedAt, id=$checkpointId).")
+            } catch (dbErr: Exception) {
+                DeveloperLogger.error("ROOM_BATCH_COMMIT_FAILED", "Failed applying sync batch to Room: ${dbErr.message}", exception = dbErr)
+                return Result.failure(dbErr)
+            }
+
+            hasMore = pageResponse.hasMore
+            if (hasMore && pageCursor != null) {
+                currentSinceUpdatedAt = pageCursor.updatedAt
+                currentSinceId = pageCursor.id
+            } else {
+                hasMore = false
+            }
+        }
+
+        return Result.success(SyncResult(totalUpserted, totalDeleted, pageIndex, false, 0L))
+    }
+
+    private fun classifyError(e: Throwable): SyncError {
+        return when {
+            supabaseService.isRateLimitException(e) -> SyncError.RateLimited(e.message ?: "Rate limit exceeded (HTTP 429)")
+            supabaseService.isAuthExpiredException(e) -> SyncError.AuthExpired(e.message ?: "Authentication session expired")
+            e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.io.IOException -> {
+                SyncError.Network(e.message ?: "Network connection unavailable", e)
+            }
+            e is android.database.sqlite.SQLiteException -> SyncError.Database(e.message ?: "Room SQLite error", e)
+            else -> SyncError.Unknown(e.message ?: "Unknown sync error", e)
         }
     }
 

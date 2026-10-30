@@ -44,16 +44,18 @@ fun DeveloperDashboardScreen(
 
     val pendingCallsCount = allCalls.count { it.syncStatus != "SYNCED" }
     val pendingSalesCallsCount = allSalesCalls.count { it.syncStatus != "SYNCED" }
+    val pendingRecordingsCount = allCalls.count { it.recordingPath != null && it.recordingUploadStatus != "SUCCESS" }
+    val syncProgress by viewModel.syncProgress.collectAsState()
 
-    val lastSyncLog = syncLogs.firstOrNull { it.event == "SYNC_COMPLETED" || it.event == "SYNC_FAILED" }
+    val lastSyncLog = syncLogs.firstOrNull { it.event == "SYNC_COMPLETED" || it.event == "SYNC_FAILED" || it.event == "SYNC_CANCELLED" }
     val lastSyncTime = lastSyncLog?.timestamp?.let {
         java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
     } ?: "No synchronization recorded"
-    val lastSyncStatus = lastSyncLog?.status ?: "PENDING"
+    val lastSyncStatus = if (isSyncing) "RUNNING" else (lastSyncLog?.status ?: if (pendingCallsCount == 0 && pendingSalesCallsCount == 0) "SUCCESS" else "PENDING")
 
     var dbSize by remember { mutableStateOf("Calculating...") }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(syncLogs.size, allCalls.size, allSalesCalls.size) {
         val dbFile = context.getDatabasePath(Constants.DATABASE_NAME)
         dbSize = if (dbFile.exists()) {
             val bytes = dbFile.length()
@@ -93,6 +95,50 @@ fun DeveloperDashboardScreen(
         ) {
             // Section 1: Health & Sync Status Card
             DashboardSectionHeader(title = "Synchronization Health")
+            if (isSyncing) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Teal500.copy(alpha = 0.15f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Teal500.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Teal300,
+                            strokeWidth = 2.5.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Active Synchronization",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Teal300,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = syncProgress ?: "Processing pipeline...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate300
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.cancelActiveSync() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cancel Sync",
+                                tint = Slate400,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
             GlassyCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     TelemetryRow(
@@ -123,6 +169,7 @@ fun DeveloperDashboardScreen(
                             shape = RoundedCornerShape(6.dp),
                             color = when (lastSyncStatus) {
                                 "SUCCESS" -> Teal500.copy(alpha = 0.2f)
+                                "RUNNING" -> AllSetAmber.copy(alpha = 0.2f)
                                 "FAILED" -> MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
                                 else -> Slate700.copy(alpha = 0.4f)
                             }
@@ -132,11 +179,27 @@ fun DeveloperDashboardScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 color = when (lastSyncStatus) {
                                     "SUCCESS" -> Teal300
+                                    "RUNNING" -> AllSetAmber
                                     "FAILED" -> MaterialTheme.colorScheme.error
                                     else -> Slate400
                                 },
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+
+                    if (lastSyncStatus == "FAILED" && !lastSyncLog?.message.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = lastSyncLog.message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
@@ -168,6 +231,14 @@ fun DeveloperDashboardScreen(
                         label = "Pending Supabase Syncs",
                         value = "$pendingSalesCallsCount records",
                         valueColor = if (pendingSalesCallsCount > 0) AllSetAmber else Slate50
+                    )
+
+                    TelemetryRow(
+                        icon = Icons.Default.Mic,
+                        iconTint = AllSetLavender,
+                        label = "Recordings Awaiting Upload",
+                        value = "$pendingRecordingsCount files",
+                        valueColor = if (pendingRecordingsCount > 0) AllSetAmber else Slate50
                     )
 
                     TelemetryRow(
@@ -228,6 +299,40 @@ fun DeveloperDashboardScreen(
                 Icon(Icons.Default.Mic, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Open Recording Diagnostics", fontWeight = FontWeight.Bold)
+            }
+
+            Button(
+                onClick = { viewModel.syncLogs() },
+                enabled = !isSyncing,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Syncing in Progress...", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Default.Sync, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Trigger Manual Synchronization", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (isSyncing) {
+                OutlinedButton(
+                    onClick = { viewModel.cancelActiveSync() },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Cancel Running Sync", fontWeight = FontWeight.Bold)
+                }
             }
 
             Button(

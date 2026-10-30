@@ -193,4 +193,35 @@ class PhoneDeduplicationTest {
         assertEquals("<blank>", PhoneNumberNormalizer.mask(null))
         assertEquals("<blank>", PhoneNumberNormalizer.mask(""))
     }
+
+    // 9. Reconcile existing phone pointing to another person
+    @Test
+    fun testReconcileExistingPhonePointingToAnotherPerson() = runBlocking {
+        // Pre-populate old person and phone
+        val oldPerson = PersonEntity(id = "P_OLD", displayName = "Old User")
+        val oldPhone = PhoneNumberEntity(
+            id = "PHONE_1",
+            personId = "P_OLD",
+            phoneNumber = "9876543210",
+            normalizedNumber = "9876543210"
+        )
+        fakePersonDao.insertPerson(oldPerson)
+        fakePersonDao.insertPhoneNumber(oldPhone)
+
+        // Contact with the same normalized number arrives
+        val contact = ContactDto(
+            contactId = "c_new",
+            name = "New Contact Name",
+            phoneNumbers = listOf("+91 98765 43210"),
+            emails = emptyList(),
+            photoUri = null,
+            isFavorite = false
+        )
+
+        val resolved = resolveAndAttachContactUseCase(contact, "DEV_001")
+
+        // Should reuse existing person P_OLD and not create a duplicate
+        assertEquals("P_OLD", resolved.id)
+        assertEquals(1, fakePersonDao.phoneNumbers.filter { it.normalizedNumber == "9876543210" }.size)
+    }
 }

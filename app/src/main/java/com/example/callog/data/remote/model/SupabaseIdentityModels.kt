@@ -11,7 +11,8 @@ data class SupabasePerson(
     @SerialName(Fields.COMPANY_NAME) val companyName: String? = null,
     @SerialName(Fields.NOTES) val notes: String? = null,
     @SerialName(Fields.CREATED_AT) val createdAt: String,
-    @SerialName(Fields.UPDATED_AT) val updatedAt: String
+    @SerialName(Fields.UPDATED_AT) val updatedAt: String,
+    @SerialName("deleted_at") val deletedAt: String? = null
 )
 
 @Serializable
@@ -22,7 +23,9 @@ data class SupabasePhoneNumber(
     @SerialName(Fields.NORMALIZED_NUMBER) val normalizedNumber: String,
     @SerialName(Fields.PHONE_TYPE) val phoneType: String,
     @SerialName(Fields.IS_PRIMARY) val isPrimary: Boolean,
-    @SerialName(Fields.CREATED_AT) val createdAt: String
+    @SerialName(Fields.CREATED_AT) val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("deleted_at") val deletedAt: String? = null
 )
 
 @Serializable
@@ -34,7 +37,45 @@ data class SupabaseContactAlias(
     @SerialName(Fields.ALIAS_NAME) val aliasName: String,
     @SerialName(Fields.PHONE_NUMBER) val phoneNumber: String,
     @SerialName(Fields.NORMALIZED_NUMBER) val normalizedNumber: String,
-    @SerialName(Fields.CREATED_AT) val createdAt: String
+    @SerialName(Fields.CREATED_AT) val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("deleted_at") val deletedAt: String? = null
+)
+
+@Serializable
+data class GetContactsDeltaRequest(
+    @SerialName("p_since_updated_at") val sinceUpdatedAt: String? = null,
+    @SerialName("p_since_id") val sinceId: String? = null,
+    @SerialName("p_page_size") val pageSize: Int = 100
+)
+
+@Serializable
+data class SupabaseDeltaCursor(
+    @SerialName("updated_at") val updatedAt: String,
+    @SerialName("id") val id: String
+)
+
+@Serializable
+data class SupabaseDeltaContact(
+    @SerialName("id") val id: String,
+    @SerialName("display_name") val displayName: String,
+    @SerialName("company_name") val companyName: String? = null,
+    @SerialName("notes") val notes: String? = null,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName("phone_numbers") val phoneNumbers: List<SupabasePhoneNumber> = emptyList(),
+    @SerialName("aliases") val aliases: List<SupabaseContactAlias> = emptyList()
+)
+
+@Serializable
+data class SupabaseDeltaResponse(
+    @SerialName("contacts") val contacts: List<SupabaseDeltaContact> = emptyList(),
+    @SerialName("server_timestamp") val serverTimestamp: String,
+    @SerialName("has_more") val hasMore: Boolean = false,
+    @SerialName("next_cursor") val nextCursor: SupabaseDeltaCursor? = null,
+    @SerialName("minimum_supported_sync_timestamp") val minimumSupportedSyncTimestamp: String? = null,
+    @SerialName("requires_full_sync") val requiresFullSync: Boolean = false
 )
 
 @Serializable

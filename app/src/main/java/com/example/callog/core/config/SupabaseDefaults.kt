@@ -33,8 +33,10 @@ object SupabaseDefaults {
     const val TABLE_LEAD_STATUSES = "lead_statuses"
     const val TABLE_LEAD_TASKS = "lead_tasks"
     const val TABLE_LEAD_NOTES = "lead_notes"
+    const val TABLE_LEAD_STATE_HISTORY = "lead_state_history"
     const val TABLE_CALLS_LOG = "calls_log"
     const val TABLE_LEAD_COMMUNICATIONS = "lead_communications"
+    const val TABLE_LEAD_STATE_HISTORY = "lead_state_history"
 
     // ── Supabase RPC Placeholders ──
     const val RPC_RESOLVE_AND_ATTACH_CONTACT = "resolve_and_attach_contact"
@@ -85,25 +87,21 @@ object SupabaseDefaults {
         const val P_ANDROID_CONTACT_ID = "p_android_contact_id"
         const val P_ALIAS_NAME = "p_alias_name"
         const val P_PHONE_NUMBER = "p_phone_number"
-        const val P_NORMALIZED_NUMBER = "p_normalized_number"
-        const val P_DEVICE_NAME = "p_device_name"
-        const val P_DEVICE_PHONE = "p_device_phone"
-        const val P_DEVICE_IDENTIFIER = "p_device_identifier"
-        const val PHONE_NUMBER_ID = "phone_number_id"
-        const val ALIAS_ID = "alias_id"
+        const val RES_STATUS = "status"
+        const val RES_MESSAGE = "message"
+        const val RES_PERSON_ID = "person_id"
+        const val RES_NORMALIZED_PHONE = "normalized_phone"
+        const val RES_ALIAS_ID = "alias_id"
+        const val RES_PHONE_ID = "phone_id"
 
-        // Lead Fields
+        // CRM Leads Fields
         const val STATUS = "status"
         const val PRIORITY = "priority"
-        const val FEEDBACK = "feedback"
-        const val FEEDBACK_RATING = "feedback_rating"
-        const val OWNER_ID = "owner_id"
-        const val SOURCE = "source"
-        const val NEXT_FOLLOW_UP_AT = "next_follow_up_at"
-        const val IS_ARCHIVED = "is_archived"
-        const val ARCHIVED_AT = "archived_at"
+        const val RATING = "rating"
+        const val OWNER = "owner"
+        const val FOLLOW_UP_DATE = "follow_up_date"
 
-        // Leads Master Fields
+        // Client CRM Leads Master Fields
         const val FK_HASH_KEY = "fk_hash_key"
         const val LEAD_NAME = "lead_name"
         const val LEAD_MOBILE = "lead_mobile"

@@ -20,7 +20,7 @@ import javax.inject.Singleton
  * Supports Android 10+ (API 29+) RoleManager and legacy TelecomManager fallbacks.
  */
 @Singleton
-class DialerRoleManager @Inject constructor(
+open class DialerRoleManager @Inject constructor(
     @param:ApplicationContext private val context: Context
 ) {
     companion object {
@@ -46,7 +46,7 @@ class DialerRoleManager @Inject constructor(
     /**
      * Direct query against RoleManager / TelecomManager.
      */
-    fun isRoleHeld(): Boolean {
+    open fun isRoleHeld(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = context.getSystemService(RoleManager::class.java)
             if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {

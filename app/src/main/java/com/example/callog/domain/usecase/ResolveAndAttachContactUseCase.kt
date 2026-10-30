@@ -79,6 +79,17 @@ class ResolveAndAttachContactUseCase @Inject constructor(
                         isPrimary = index == 0
                     )
                     personDao.insertPhoneNumber(phoneEntity)
+                } else if (existingPhone.personId != person.id) {
+                    // Reassign phone and aliases to the canonical person
+                    val oldPersonId = existingPhone.personId
+                    personDao.reassignAliasesPersonId(oldPersonId, person.id)
+                    val updatedPhone = existingPhone.copy(
+                        personId = person.id,
+                        phoneNumber = rawPhone,
+                        phoneType = if (index == 0) "PRIMARY" else existingPhone.phoneType,
+                        isPrimary = index == 0
+                    )
+                    personDao.insertPhoneNumber(updatedPhone)
                 }
             }
         }

@@ -17,7 +17,7 @@ import androidx.room.PrimaryKey
     ],
     indices = [
         Index(value = ["personId"]),
-        Index(value = ["normalizedNumber"])
+        Index(value = ["normalizedNumber"], unique = true)
     ]
 )
 data class PhoneNumberEntity(
@@ -28,5 +28,7 @@ data class PhoneNumberEntity(
     val phoneType: String = "MOBILE",
     val isPrimary: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
-    val syncStatus: String = "PENDING"
+    val syncStatus: String = "PENDING",
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null
 )

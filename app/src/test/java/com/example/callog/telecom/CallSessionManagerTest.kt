@@ -57,6 +57,8 @@ class CallSessionManagerTest {
         val fakeHapticManager = FakeCallHapticManager(fakeContext)
         val fakeDtmfTonePlayer = FakeDtmfTonePlayer()
 
+        val fakeDialerRoleManager = FakeDialerRoleManager(fakeContext, isDefault = true)
+
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepository,
@@ -70,7 +72,7 @@ class CallSessionManagerTest {
             callHapticManager = fakeHapticManager,
             dtmfTonePlayer = fakeDtmfTonePlayer,
             contactsProvider = com.example.callog.data.provider.ContactsProvider(fakeContext),
-            dialerRoleManager = com.example.callog.domain.service.DialerRoleManager(fakeContext),
+            dialerRoleManager = fakeDialerRoleManager,
             callRecordingController = FakeCallRecordingController(),
             recordingRepository = FakeRecordingRepository()
         )
@@ -748,6 +750,10 @@ class CallSessionManagerTest {
         override fun stopDtmfTone(callId: String) {}
     }
 
+    class FakeDialerRoleManager(context: Context, var isDefault: Boolean = true) : com.example.callog.domain.service.DialerRoleManager(context) {
+        override fun isRoleHeld(): Boolean = isDefault
+    }
+
     class FakeRingtonePolicy : com.example.callog.domain.repository.RingtonePolicy {
         override fun ringtoneFor(person: Person?, lead: Lead?): android.net.Uri = android.net.Uri.EMPTY
     }
@@ -1026,7 +1032,13 @@ class CallSessionManagerTest {
             insertedSalesCalls.add(salesCall)
         }
 
+        override suspend fun insertSalesCalls(salesCalls: List<com.example.callog.data.local.entity.SalesCallEntity>) {
+            insertedSalesCalls.addAll(salesCalls)
+        }
+
         override fun getAllSalesCalls(): Flow<List<com.example.callog.data.local.entity.SalesCallEntity>> = flowOf(insertedSalesCalls)
+
+        override suspend fun getAllSalesCallsList(): List<com.example.callog.data.local.entity.SalesCallEntity> = insertedSalesCalls.toList()
 
         override suspend fun getSalesCallByCallId(callId: Long): com.example.callog.data.local.entity.SalesCallEntity? =
             insertedSalesCalls.find { it.callId == callId }

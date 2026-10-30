@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
@@ -38,6 +39,7 @@ open class RingtoneController @Inject constructor(
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var mediaPlayer: MediaPlayer? = null
+    private var callWaitingToneGenerator: ToneGenerator? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var isPlaying = false
 
@@ -50,6 +52,12 @@ open class RingtoneController @Inject constructor(
     private var isPausedForTransientFocus: Boolean = false
 
     private val lock = Any()
+    private val currentGenerationToken = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /**
+     * Issues an updated generation token to invalidate any in-flight asynchronous ringtone requests.
+     */
+    fun nextGenerationToken(): Long = currentGenerationToken.incrementAndGet()
 
     private val vibrator: Vibrator? by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -133,6 +141,17 @@ open class RingtoneController @Inject constructor(
      * Sets the active [currentCallId] and delegates to [startRingtone].
      */
     open fun startRingtone(callId: String?, person: Person?, lead: Lead?) {
+        startRingtone(callId, person, lead, null)
+    }
+
+    /**
+     * Starts playing the ringtone associated with a specific [callId] and generation token validation.
+     */
+    open fun startRingtone(callId: String?, person: Person?, lead: Lead?, expectedToken: Long?) {
+        if (expectedToken != null && expectedToken != currentGenerationToken.get()) {
+            DeveloperLogger.info("RINGTONE_TOKEN_STALE", "Discarding stale ringtone start for call $callId (expected=$expectedToken, current=${currentGenerationToken.get()})")
+            return
+        }
         currentCallId = callId
         startRingtone(person, lead)
     }
@@ -144,6 +163,15 @@ open class RingtoneController @Inject constructor(
     open fun startRingtone(person: Person? = null, lead: Lead? = null) {
         val callId = currentCallId
         synchronized(lock) {
+
+            // Call waiting edge case: If device is in an active call, play gentle call-waiting alert tone
+            if (audioManager?.mode == AudioManager.MODE_IN_CALL || audioManager?.mode == AudioManager.MODE_IN_COMMUNICATION) {
+                Log.i(TAG, "Audio mode is already in communication/call. Playing call-waiting tone instead of full ringer.")
+                DeveloperLogger.info("CALL_WAITING_ALERT", "Active call mode detected. Playing call-waiting beep tone.")
+                playCallWaitingAlert()
+                return
+            }
+
             if (isSilencedByUser && (callId == null || callId == currentCallId)) {
                 Log.i(TAG, "Ringtone was silenced by user for call $callId. Suppressing playback.")
                 return
@@ -235,6 +263,11 @@ open class RingtoneController @Inject constructor(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed playing ringtone uri: $ringtoneUri. Falling back to default tone.", e)
                 DeveloperLogger.error("RINGTONE_PLAYBACK_ERROR", "Failed playing ringtone uri: $ringtoneUri", e)
+                try {
+                    mediaPlayer?.release()
+                } catch (_: Exception) {}
+                mediaPlayer = null
+                isPlaying = false
                 playDefaultFallback()
             }
         }
@@ -242,6 +275,12 @@ open class RingtoneController @Inject constructor(
 
     private fun playDefaultFallback() {
         try {
+            try {
+                mediaPlayer?.release()
+            } catch (_: Exception) {}
+            mediaPlayer = null
+            isPlaying = false
+
             val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             if (defaultUri != null) {
@@ -267,10 +306,34 @@ open class RingtoneController @Inject constructor(
         }
     }
 
+    private fun playCallWaitingAlert() {
+        try {
+            callWaitingToneGenerator?.release()
+            val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
+            callWaitingToneGenerator = toneGen
+            toneGen.startTone(ToneGenerator.TONE_SUP_CALL_WAITING, 400)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to play call waiting tone", e)
+        }
+
+        val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        if (ringerMode != AudioManager.RINGER_MODE_SILENT) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(200)
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     /**
      * Silences the active ringtone and vibration without hanging up the call.
      */
     open fun silenceRinger() {
+        currentGenerationToken.incrementAndGet()
         synchronized(lock) {
             DeveloperLogger.info("RINGTONE_SILENCED", "Silencing incoming ringer for call $currentCallId.")
             isSilencedByUser = true
@@ -283,6 +346,7 @@ open class RingtoneController @Inject constructor(
      * Stops the ringtone, cancels vibration, and abandons audio focus.
      */
     open fun stopRingtone() {
+        currentGenerationToken.incrementAndGet()
         synchronized(lock) {
             DeveloperLogger.info("RINGTONE_STOPPED", "Stopping ringtone and resetting state for call $currentCallId.")
             currentCallId = null
@@ -311,6 +375,14 @@ open class RingtoneController @Inject constructor(
         }
 
         stopVibration()
+        try {
+            callWaitingToneGenerator?.stopTone()
+            callWaitingToneGenerator?.release()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error releasing call waiting tone generator", e)
+        } finally {
+            callWaitingToneGenerator = null
+        }
         abandonAudioFocus()
     }
 
@@ -345,7 +417,7 @@ open class RingtoneController @Inject constructor(
         if (audioManager == null) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)

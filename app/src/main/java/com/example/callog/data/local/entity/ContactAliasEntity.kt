@@ -38,5 +38,7 @@ data class ContactAliasEntity(
     val phoneNumber: String,
     val normalizedNumber: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val syncStatus: String = "PENDING"
+    val syncStatus: String = "PENDING",
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null
 )

@@ -60,7 +60,11 @@ class RecordingRepositoryImpl @Inject constructor(
     override suspend fun scanRecordings() = withContext(Dispatchers.IO) {
         try {
             val scanId = java.util.UUID.randomUUID().toString()
-            val recordings = recordingScanner.scanRecordings().toMutableList()
+            val allExistingRecordings = recordingDao.getAllRecordings()
+            val existingRecordingsMap = allExistingRecordings.associateBy { it.filePath }
+            val knownDurations = allExistingRecordings.associate { it.filePath to it.duration }
+
+            val recordings = recordingScanner.scanRecordings(knownDurations = knownDurations).toMutableList()
             Log.d(TAG, "RecordingRepository: Starting scan session $scanId of ${recordings.size} discovered recording(s)")
             if (recordings.isEmpty()) return@withContext
 
@@ -74,7 +78,7 @@ class RecordingRepositoryImpl @Inject constructor(
 
             recordings.forEach { rec ->
                 val fileName = File(rec.filePath).name
-                val existingRecording = recordingDao.getRecordingByPath(rec.filePath)
+                val existingRecording = existingRecordingsMap[rec.filePath]
                 
                 // If it is already matched or uploaded, make sure the CallEntity is synced, and don't re-run match
                 if (existingRecording != null && (existingRecording.matchStatus == MatchStatus.MATCHED || existingRecording.uploadStatus == UploadStatus.UPLOADED)) {
@@ -157,6 +161,9 @@ class RecordingRepositoryImpl @Inject constructor(
                 }
 
                 if (candidates.isEmpty()) {
+                    if (existingRecording != null && existingRecording.matchStatus == MatchStatus.UNMATCHED) {
+                        return@forEach
+                    }
                     val recordingEntity = RecordingEntity(
                         id = existingRecording?.id ?: 0,
                         filePath = rec.filePath,
@@ -412,6 +419,12 @@ class RecordingRepositoryImpl @Inject constructor(
                         reason = reason
                     )
                 )
+            }
+
+            try {
+                recordingLogDao.trimLogs(200)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed trimming recording logs: ${e.message}")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error in scanRecordings", e)
