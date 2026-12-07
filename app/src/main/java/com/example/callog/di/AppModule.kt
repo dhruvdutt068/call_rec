@@ -53,6 +53,12 @@ abstract class AppModule {
     abstract fun bindContactRingtoneRepository(
         impl: com.example.callog.data.repository.ContactsContractRingtoneRepositoryImpl
     ): com.example.callog.domain.repository.ContactRingtoneRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAuthRepository(
+        impl: com.example.callog.data.repository.AuthRepositoryImpl
+    ): com.example.callog.domain.repository.AuthRepository
 }
 
 @dagger.hilt.EntryPoint

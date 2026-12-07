@@ -20,8 +20,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.callog.domain.model.AuthSessionState
 import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.theme.*
+import com.example.callog.presentation.viewmodel.AuthViewModel
 import com.example.callog.presentation.viewmodel.CallViewModel
 import kotlinx.coroutines.launch
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,10 +48,13 @@ fun SettingsScreen(
     onNavigateToRingtoneSettings: (() -> Unit)? = null,
     onNavigateToCustomContactRingtones: (() -> Unit)? = null,
     onNavigateToRecordingSettings: (() -> Unit)? = null,
+    authViewModel: AuthViewModel = hiltViewModel(),
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val authState by authViewModel.authState.collectAsState()
+    var showSignOutDialog by remember { mutableStateOf(false) }
 
     var developerModeClicks by remember { mutableStateOf(0) }
     var showDeveloperPinDialog by remember { mutableStateOf(false) }
@@ -139,6 +145,76 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            // 0. Authenticated Account Section
+            val signedInUser = authState as? AuthSessionState.Authenticated
+            if (signedInUser != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Account",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate50
+                    )
+
+                    GlassyCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Teal500.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = Teal300,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = signedInUser.fullName.ifBlank { signedInUser.email },
+                                        color = Slate50,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = signedInUser.email,
+                                        color = Slate400,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    if (signedInUser.roles.isNotEmpty()) {
+                                        Text(
+                                            text = "Roles: ${signedInUser.roles.joinToString(", ")}",
+                                            color = Teal300,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = { showSignOutDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+                            ) {
+                                Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Sign Out", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Theme Configuration
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -921,6 +997,36 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeveloperPinDialog = false }) {
+                    Text("Cancel", color = Slate400)
+                }
+            },
+            containerColor = Slate900
+        )
+    }
+
+    if (showSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutDialog = false },
+            title = { Text("Sign Out", color = Slate50) },
+            text = {
+                Text(
+                    "Sign out of your AllSet CRM account? Background Supabase sync will pause until you sign in again.",
+                    color = Slate300
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutDialog = false
+                        authViewModel.signOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Sign Out")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutDialog = false }) {
                     Text("Cancel", color = Slate400)
                 }
             },

@@ -10,11 +10,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
+import com.example.callog.domain.model.AuthSessionState
+import com.example.callog.presentation.viewmodel.AuthViewModel
 import com.example.callog.presentation.screens.dashboard.DashboardScreen
 import com.example.callog.presentation.screens.details.CallDetailsScreen
 import com.example.callog.presentation.screens.logs.CallLogsScreen
@@ -38,33 +42,68 @@ fun NavGraph(
     callViewModel: CallViewModel,
     analyticsViewModel: AnalyticsViewModel,
     darkTheme: Boolean,
-    onDarkThemeChange: (Boolean) -> Unit
+    onDarkThemeChange: (Boolean) -> Unit,
+    authViewModel: AuthViewModel = hiltViewModel()
 ) {
+    val authState by authViewModel.authState.collectAsState()
+    val isDevBypassActive by authViewModel.isDevBypassActive.collectAsState()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
+
+    // Global session guard: redirect to Screen.Auth if user signs out or session expires
+    LaunchedEffect(authState, isDevBypassActive, currentRoute) {
+        if (!isDevBypassActive &&
+            authState is AuthSessionState.Unauthenticated &&
+            currentRoute != null &&
+            currentRoute != Screen.Splash.route &&
+            currentRoute != Screen.Permission.route &&
+            currentRoute != Screen.Auth.route
+        ) {
+            navController.navigate(Screen.Auth.route) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = Screen.Splash.route
     ) {
         composable(Screen.Splash.route) {
-            SplashScreen(
-                onNavigateNext = { isPermissionGranted ->
-                    if (isPermissionGranted) {
-                        callViewModel.loadSimConfigurations()
-                        val hasPhone = callViewModel.devicePhoneNumber.value.isNotEmpty()
-                        val hasOwner = callViewModel.deviceOwnerName.value.isNotEmpty()
-                        if (hasPhone && hasOwner) {
-                            navController.navigate(Screen.Main.route) {
-                                popUpTo(Screen.Splash.route) { inclusive = true }
-                            }
-                        } else {
-                            navController.navigate(Screen.Onboarding.route) {
-                                popUpTo(Screen.Splash.route) { inclusive = true }
-                            }
+            var splashPermissionResult by remember { mutableStateOf<Boolean?>(null) }
+
+            LaunchedEffect(splashPermissionResult, authState) {
+                val isPermissionGranted = splashPermissionResult ?: return@LaunchedEffect
+                if (authState is AuthSessionState.Loading) return@LaunchedEffect
+
+                if (!isPermissionGranted) {
+                    navController.navigate(Screen.Permission.route) {
+                        popUpTo(Screen.Splash.route) { inclusive = true }
+                    }
+                } else if (authState !is AuthSessionState.Authenticated) {
+                    navController.navigate(Screen.Auth.route) {
+                        popUpTo(Screen.Splash.route) { inclusive = true }
+                    }
+                } else {
+                    callViewModel.refreshDeviceConfig()
+                    callViewModel.loadSimConfigurations()
+                    val hasPhone = callViewModel.devicePhoneNumber.value.isNotEmpty()
+                    val hasOwner = callViewModel.deviceOwnerName.value.isNotEmpty()
+                    if (hasPhone && hasOwner) {
+                        navController.navigate(Screen.Main.route) {
+                            popUpTo(Screen.Splash.route) { inclusive = true }
                         }
                     } else {
-                        navController.navigate(Screen.Permission.route) {
+                        navController.navigate(Screen.Onboarding.route) {
                             popUpTo(Screen.Splash.route) { inclusive = true }
                         }
                     }
+                }
+            }
+
+            SplashScreen(
+                onNavigateNext = { isPermissionGranted ->
+                    splashPermissionResult = isPermissionGranted
                 }
             )
         }
@@ -72,17 +111,24 @@ fun NavGraph(
         composable(Screen.Permission.route) {
             PermissionScreen(
                 onPermissionsGranted = {
-                    callViewModel.loadSimConfigurations()
-                    callViewModel.syncLogs()
-                    val hasPhone = callViewModel.devicePhoneNumber.value.isNotEmpty()
-                    val hasOwner = callViewModel.deviceOwnerName.value.isNotEmpty()
-                    if (hasPhone && hasOwner) {
-                        navController.navigate(Screen.Main.route) {
+                    if (authState !is AuthSessionState.Authenticated) {
+                        navController.navigate(Screen.Auth.route) {
                             popUpTo(Screen.Permission.route) { inclusive = true }
                         }
                     } else {
-                        navController.navigate(Screen.Onboarding.route) {
-                            popUpTo(Screen.Permission.route) { inclusive = true }
+                        callViewModel.refreshDeviceConfig()
+                        callViewModel.loadSimConfigurations()
+                        callViewModel.syncLogs()
+                        val hasPhone = callViewModel.devicePhoneNumber.value.isNotEmpty()
+                        val hasOwner = callViewModel.deviceOwnerName.value.isNotEmpty()
+                        if (hasPhone && hasOwner) {
+                            navController.navigate(Screen.Main.route) {
+                                popUpTo(Screen.Permission.route) { inclusive = true }
+                            }
+                        } else {
+                            navController.navigate(Screen.Onboarding.route) {
+                                popUpTo(Screen.Permission.route) { inclusive = true }
+                            }
                         }
                     }
                 }
@@ -103,8 +149,14 @@ fun NavGraph(
 
         composable(Screen.Auth.route) {
             AuthNav3Container(
+                authViewModel = authViewModel,
                 onAuthSuccess = {
-                    navController.navigate(Screen.Main.route) {
+                    callViewModel.refreshDeviceConfig()
+                    callViewModel.loadSimConfigurations()
+                    val hasPhone = callViewModel.devicePhoneNumber.value.isNotEmpty()
+                    val hasOwner = callViewModel.deviceOwnerName.value.isNotEmpty()
+                    val targetRoute = if (hasPhone && hasOwner) Screen.Main.route else Screen.Onboarding.route
+                    navController.navigate(targetRoute) {
                         popUpTo(Screen.Auth.route) { inclusive = true }
                     }
                 }

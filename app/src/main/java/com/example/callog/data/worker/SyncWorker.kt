@@ -53,8 +53,8 @@ class SyncWorker(
         fun leadStageDao(): com.example.callog.data.local.dao.LeadStageDao
         fun leadStatusDao(): com.example.callog.data.local.dao.LeadStatusDao
         fun contactRingtoneSyncManager(): com.example.callog.data.provider.ContactRingtoneSyncManager
-        fun presetDao(): com.example.callog.data.local.dao.PresetDao
         fun recordingLogDao(): com.example.callog.data.local.dao.RecordingLogDao
+        fun authRepository(): com.example.callog.domain.repository.AuthRepository
     }
 
     override suspend fun doWork(): Result {
@@ -84,6 +84,7 @@ class SyncWorker(
         val leadStatusDao = entryPoint.leadStatusDao()
         val contactRingtoneSyncManager = entryPoint.contactRingtoneSyncManager()
         val recordingLogDao = entryPoint.recordingLogDao()
+        val authRepository = entryPoint.authRepository()
 
         var shouldRetry = false
 
@@ -117,9 +118,20 @@ class SyncWorker(
             DeveloperLogger.info("READ_PENDING_CALLS", "Scanning system logs & local recordings to refresh database", network = network)
             callRepository.syncCallLogs()
 
+            // Verify Supabase authenticated session before executing Supabase RLS-protected operations
+            val isSupabaseAuthenticated = authRepository.ensureValidSession()
+            if (!isSupabaseAuthenticated) {
+                Log.w(TAG, "Skipping Supabase sync steps: no active authenticated session.")
+                DeveloperLogger.warning(
+                    "SUPABASE_SYNC_SKIPPED_AUTH",
+                    "Supabase sync skipped because no authenticated CRM session is active. Sign in to resume Supabase sync.",
+                    network = network
+                )
+            }
+
             // Step 2a: Resolve local Contacts to canonical Person and sync to Supabase FIRST
             // This ensures People, PhoneNumbers, Devices, Aliases exist and call.personId can be resolved properly
-            try {
+            if (isSupabaseAuthenticated) try {
                 DeveloperLogger.info("IDENTITY_SYNC_STARTED", "Resolving contacts to Person canonical identity and syncing to Supabase", network = network)
                 setProgress(workDataOf("progress" to "Resolving contact identities with Supabase...", "stage" to "RESOLVING_IDENTITIES"))
 
@@ -271,7 +283,7 @@ class SyncWorker(
             }
 
             // Step 2c: Sync pending sales_calls to Supabase
-            try {
+            if (isSupabaseAuthenticated) try {
                 val pendingSalesCalls = salesCallDao.getPendingSalesCalls().take(100)
                 if (pendingSalesCalls.isNotEmpty()) {
                     DeveloperLogger.info("SUPABASE_UPLOAD_STARTED", "Syncing ${pendingSalesCalls.size} pending sales calls to Supabase.", network = network)
@@ -299,7 +311,7 @@ class SyncWorker(
             }
 
             // Step 2d: Sync pending CRM Leads to Supabase
-            try {
+            if (isSupabaseAuthenticated) try {
                 val pendingLeads = leadDao.getPendingLeads().take(100)
                 if (pendingLeads.isNotEmpty()) {
                     DeveloperLogger.info("SUPABASE_LEAD_UPLOAD_STARTED", "Syncing ${pendingLeads.size} pending leads to Supabase.", network = network)
@@ -324,7 +336,7 @@ class SyncWorker(
             }
 
             // Step 2e: Pull latest Supabase data into local Room DB (leads_master, lead_stages, lead_statuses, sales_calls)
-            if (connectivityService.isConnected()) {
+            if (isSupabaseAuthenticated && connectivityService.isConnected()) {
                 try {
                     // 1. Sync lead stages & statuses
                     val stagesRes = supabaseService.fetchLeadStages()

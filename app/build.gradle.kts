@@ -49,7 +49,7 @@ android {
         buildConfigField("String", "FIREBASE_DEV_PROJECT_ID", "\"${getSecret("firebase.dev.project_id", "allset-491218")}\"")
         buildConfigField("String", "FIREBASE_DEV_API_KEY", "\"${getSecret("firebase.dev.api_key", "AIzaSyBtlY7EoO6PgPUCMjNR55K88H2v665qQgQ")}\"")
         buildConfigField("String", "FIREBASE_DEV_APP_ID", "\"${getSecret("firebase.dev.app_id", "1:799427430422:android:e0f5737f12b8b9cbb20d37")}\"")
-        buildConfigField("String", "FIREBASE_DEV_STORAGE_BUCKET", "\"${getSecret("firebase.dev.storage_bucket", "allset-491218.firebasestorage.app")}\"")
+        buildConfigField("String", "FIREBASE_DEV_STORAGE_BUCKET", "\"${getSecret("firebase.dev.storage_bucket", "allset_calllogs_bucket")}\"")
         buildConfigField("String", "FIREBASE_DEV_GCM_SENDER_ID", "\"${getSecret("firebase.dev.gcm_sender_id", "799427430422")}\"")
         buildConfigField("String", "FIREBASE_DEV_DATABASE_URL", "\"${getSecret("firebase.dev.database_url", "https://allset-491218-default-rtdb.asia-southeast1.firebasedatabase.app")}\"")
         buildConfigField("String", "FIREBASE_DEV_DATABASE_ID", "\"${getSecret("firebase.dev.database_id", "call-logs")}\"")
@@ -107,7 +107,6 @@ android {
 
 dependencies {
 
-    implementation(project(":custCallRIng"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
 
@@ -131,9 +130,12 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
 
-    // Room Database
+    // Room Database & Paging 3
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
+    implementation(libs.androidx.room.paging)
+    implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose)
     ksp(libs.androidx.room.compiler)
 
     // Dagger Hilt
@@ -161,6 +163,7 @@ dependencies {
     // Supabase & Serialization
     implementation(platform(libs.supabase.bom))
     implementation(libs.supabase.postgrest)
+    implementation(libs.supabase.auth)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.kotlinx.serialization.json)
 

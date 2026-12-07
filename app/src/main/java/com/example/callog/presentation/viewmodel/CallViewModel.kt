@@ -53,7 +53,8 @@ class CallViewModel @Inject constructor(
     private val supabaseService: SupabaseService,
     private val personRepository: com.example.callog.domain.repository.PersonRepository,
     private val conversationRepository: com.example.callog.domain.repository.ConversationRepository,
-    private val callSessionManager: com.example.callog.domain.service.CallSessionManager
+    private val callSessionManager: com.example.callog.domain.service.CallSessionManager,
+    private val authRepository: com.example.callog.domain.repository.AuthRepository
 ) : ViewModel() {
 
     val activeCallSession: StateFlow<com.example.callog.domain.call.CallSessionState?> = callSessionManager.activeCallSession
@@ -211,6 +212,13 @@ class CallViewModel @Inject constructor(
     val syncProgress: StateFlow<String?> = syncManager.syncProgress
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    fun cancelActiveSync() {
+        viewModelScope.launch {
+            syncManager.cancelAllSync()
+            DeveloperLogger.warning("SYNC_CANCELLED", "Active synchronization cancelled by developer.")
+        }
+    }
+
     private val _contacts = MutableStateFlow<List<ContactDto>>(emptyList())
     val contacts = _contacts.asStateFlow()
 
@@ -337,7 +345,9 @@ class CallViewModel @Inject constructor(
     init {
         loadContacts()
         loadDeviceConfig()
-        syncLogs()
+        if (authRepository.isAuthenticated()) {
+            syncLogs()
+        }
         populateSalesCalls()
         loadSimConfigurations()
     }
@@ -405,6 +415,10 @@ class CallViewModel @Inject constructor(
             val supported = simManager.checkPhoneAccountMappingSupport()
             _isMappingSupported.value = supported
         }
+    }
+
+    fun refreshDeviceConfig() {
+        loadDeviceConfig()
     }
 
     private fun loadDeviceConfig() {
@@ -521,8 +535,10 @@ class CallViewModel @Inject constructor(
             // 1. Immediately load local Room cached People + device contacts for instant display
             updateCombinedContacts()
 
-            // 2. Fetch latest from Supabase global repo in background
-            refreshGlobalContacts()
+            // 2. Fetch latest from Supabase global repo in background (only if authenticated)
+            if (authRepository.isAuthenticated()) {
+                refreshGlobalContacts()
+            }
         }
     }
 
@@ -564,6 +580,10 @@ class CallViewModel @Inject constructor(
 
     fun refreshGlobalContacts() {
         viewModelScope.launch {
+            if (!authRepository.ensureValidSession()) {
+                _contactsSyncStatus.value = "AUTH_REQUIRED"
+                return@launch
+            }
             _contactsSyncStatus.value = "SYNCING"
             val result = personRepository.syncGlobalContactsFromSupabase()
             if (result.isSuccess) {

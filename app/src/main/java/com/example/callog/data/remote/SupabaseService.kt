@@ -8,7 +8,11 @@ import com.example.callog.data.local.entity.SalesCallEntity
 import com.example.callog.data.remote.model.SupabaseSalesCall
 import com.example.callog.data.repository.FirestoreRepositoryImpl
 import com.example.callog.domain.model.SupabaseConfig
+import com.example.callog.domain.model.UserProfileDto
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.MemorySessionManager
+import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.from
@@ -25,22 +29,71 @@ class SupabaseService @Inject constructor(
 ) {
     private val TAG = "SupabaseService"
 
-    private val supabaseClient: SupabaseClient by lazy {
-        require(supabaseConfig.isValid()) {
-            "Invalid Supabase configuration: URL must be a valid https://*.supabase.co endpoint and anon key must not be blank."
-        }
-        Log.d(TAG, "Initializing centralized SupabaseClient -> ${supabaseConfig.url}")
-        createSupabaseClient(
-            supabaseUrl = supabaseConfig.url,
-            supabaseKey = supabaseConfig.apiKey
-        ) {
-            install(Postgrest)
-        }
+    @Volatile
+    private var currentClient: SupabaseClient? = null
+
+    fun invalidateClient() {
+        currentClient = null
+        Log.d(TAG, "Supabase client invalidated.")
     }
 
     fun getActiveConfig(): SupabaseConfig = supabaseConfig
 
-    fun getClient(): SupabaseClient = supabaseClient
+    fun getClient(): SupabaseClient {
+        currentClient?.let { return it }
+        synchronized(this) {
+            currentClient?.let { return it }
+            require(supabaseConfig.isValid()) {
+                "Invalid Supabase configuration: URL must be a valid https://*.supabase.co endpoint and anon key must not be blank."
+            }
+            Log.d(TAG, "Initializing centralized SupabaseClient -> ${supabaseConfig.url}")
+            val created = createSupabaseClient(
+                supabaseUrl = supabaseConfig.url,
+                supabaseKey = supabaseConfig.apiKey
+            ) {
+                install(Auth) {
+                    autoLoadFromStorage = true
+                    alwaysAutoRefresh = true
+                    // Fallback to in-memory session storage in non-Android JVM unit tests
+                    if (!isAndroidRuntime()) {
+                        sessionManager = MemorySessionManager()
+                    }
+                }
+                install(Postgrest)
+            }
+            currentClient = created
+            return created
+        }
+    }
+
+    private fun isAndroidRuntime(): Boolean {
+        return try {
+            val vmName = System.getProperty("java.vm.name").orEmpty()
+            vmName.contains("Dalvik", ignoreCase = true) || vmName.contains("ART", ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun getAuth(): Auth = getClient().auth
+
+    suspend fun fetchUserProfile(userId: String): Result<UserProfileDto?> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val profile = getClient().from(SupabaseDefaults.TABLE_USER_PROFILES)
+                .select {
+                    filter {
+                        eq("user_id", userId)
+                    }
+                    limit(1)
+                }
+                .decodeList<UserProfileDto>()
+                .firstOrNull()
+            Result.success(profile)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed fetching user_profiles for $userId: ${e.message}")
+            Result.failure(e)
+        }
+    }
 
     suspend fun testSupabaseConnection(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
@@ -596,5 +649,284 @@ class SupabaseService @Inject constructor(
             Log.e(TAG, "Error creating lead note in Supabase", e)
             Result.failure(e)
         }
+    }
+
+    suspend fun fetchSalesCalls(limit: Long = 500): Result<List<com.example.callog.data.remote.model.SupabaseSalesCall>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val calls = getClient().from(SupabaseDefaults.TABLE_SALES_CALLS)
+                .select {
+                    order(column = Fields.CREATED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(limit)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabaseSalesCall>()
+            Result.success(calls)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching sales_calls from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchLeadTasks(leadId: Long? = null, limit: Long = 100): Result<List<com.example.callog.data.remote.model.SupabaseLeadTask>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val tasks = getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS)
+                .select {
+                    if (leadId != null) {
+                        filter {
+                            eq(Fields.LEAD_ID, leadId)
+                        }
+                    }
+                    order(column = Fields.DUE_AT, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                    limit(limit)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabaseLeadTask>()
+            Result.success(tasks)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching lead_tasks from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchLeadNotes(leadId: Long? = null, limit: Long = 100): Result<List<com.example.callog.data.remote.model.SupabaseLeadNote>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val notes = getClient().from(SupabaseDefaults.TABLE_LEAD_NOTES)
+                .select {
+                    if (leadId != null) {
+                        filter {
+                            eq(Fields.LEAD_ID, leadId)
+                        }
+                    }
+                    order(column = Fields.CREATED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(limit)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabaseLeadNote>()
+            Result.success(notes)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching lead_notes from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    // ====================================================================
+    // GLOBAL CONTACTS DELTA SYNC
+    // ====================================================================
+
+    suspend fun fetchContactsDeltaRpc(
+        sinceUpdatedAt: String? = null,
+        sinceId: String? = null,
+        pageSize: Int = 100
+    ): Result<com.example.callog.data.remote.model.SupabaseDeltaResponse> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val client = getClient()
+            val request = com.example.callog.data.remote.model.GetContactsDeltaRequest(
+                sinceUpdatedAt = sinceUpdatedAt?.ifBlank { null },
+                sinceId = sinceId?.ifBlank { null },
+                pageSize = pageSize
+            )
+            val response = client.postgrest.rpc(
+                function = "get_contacts_delta",
+                parameters = request
+            ).decodeAs<com.example.callog.data.remote.model.SupabaseDeltaResponse>()
+
+            Result.success(response)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchContactsDeltaPostgrest(
+        sinceUpdatedAt: String? = null,
+        sinceId: String? = null,
+        pageSize: Int = 100
+    ): Result<com.example.callog.data.remote.model.SupabaseDeltaResponse> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val client = getClient()
+            val limitWithOverflow = (pageSize + 1).toLong()
+
+            val rawPeople = client.from(SupabaseDefaults.TABLE_PEOPLE)
+                .select {
+                    if (!sinceUpdatedAt.isNullOrBlank()) {
+                        filter {
+                            if (!sinceId.isNullOrBlank()) {
+                                or {
+                                    gt(Fields.UPDATED_AT, sinceUpdatedAt)
+                                    and {
+                                        eq(Fields.UPDATED_AT, sinceUpdatedAt)
+                                        gt(Fields.ID, sinceId)
+                                    }
+                                }
+                            } else {
+                                gt(Fields.UPDATED_AT, sinceUpdatedAt)
+                            }
+                        }
+                    }
+                    order(column = Fields.UPDATED_AT, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                    order(column = Fields.ID, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                    limit(limitWithOverflow)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabasePerson>()
+
+            val hasMore = rawPeople.size > pageSize
+            val pagePeople = if (hasMore) rawPeople.take(pageSize) else rawPeople
+
+            if (pagePeople.isEmpty()) {
+                val serverNow = formatTimestamp(System.currentTimeMillis())
+                return@withContext Result.success(
+                    com.example.callog.data.remote.model.SupabaseDeltaResponse(
+                        contacts = emptyList(),
+                        serverTimestamp = serverNow,
+                        hasMore = false,
+                        nextCursor = null,
+                        minimumSupportedSyncTimestamp = null,
+                        requiresFullSync = false
+                    )
+                )
+            }
+
+            val personIds = pagePeople.map { it.id }
+
+            val phones = personIds.chunked(100).flatMap { chunk ->
+                try {
+                    client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS)
+                        .select {
+                            filter {
+                                isIn(Fields.PERSON_ID, chunk)
+                            }
+                        }
+                        .decodeList<com.example.callog.data.remote.model.SupabasePhoneNumber>()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+
+            val aliases = personIds.chunked(100).flatMap { chunk ->
+                try {
+                    client.from(SupabaseDefaults.TABLE_CONTACT_ALIASES)
+                        .select {
+                            filter {
+                                isIn(Fields.PERSON_ID, chunk)
+                            }
+                        }
+                        .decodeList<com.example.callog.data.remote.model.SupabaseContactAlias>()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+
+            val phonesByPerson = phones.groupBy { it.personId }
+            val aliasesByPerson = aliases.groupBy { it.personId }
+
+            val deltaContacts = pagePeople.map { p ->
+                com.example.callog.data.remote.model.SupabaseDeltaContact(
+                    id = p.id,
+                    displayName = p.displayName,
+                    companyName = p.companyName,
+                    notes = p.notes,
+                    createdAt = p.createdAt,
+                    updatedAt = p.updatedAt,
+                    deletedAt = p.deletedAt,
+                    phoneNumbers = phonesByPerson[p.id] ?: emptyList(),
+                    aliases = aliasesByPerson[p.id] ?: emptyList()
+                )
+            }
+
+            val lastPerson = pagePeople.lastOrNull()
+            val nextCursor = if (lastPerson != null) {
+                com.example.callog.data.remote.model.SupabaseDeltaCursor(
+                    updatedAt = lastPerson.updatedAt,
+                    id = lastPerson.id
+                )
+            } else null
+
+            val serverNow = formatTimestamp(System.currentTimeMillis())
+
+            Result.success(
+                com.example.callog.data.remote.model.SupabaseDeltaResponse(
+                    contacts = deltaContacts,
+                    serverTimestamp = serverNow,
+                    hasMore = hasMore,
+                    nextCursor = nextCursor,
+                    minimumSupportedSyncTimestamp = null,
+                    requiresFullSync = false
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error executing PostgREST keyset delta fetch: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchContactsDelta(
+        sinceUpdatedAt: String? = null,
+        sinceId: String? = null,
+        pageSize: Int = 100,
+        bypassRpcStaleCheck: Boolean = false
+    ): Result<com.example.callog.data.remote.model.SupabaseDeltaResponse> = withContext(Dispatchers.IO) {
+        if (bypassRpcStaleCheck) {
+            return@withContext fetchContactsDeltaPostgrest(sinceUpdatedAt, sinceId, pageSize)
+        }
+
+        val rpcResult = fetchContactsDeltaRpc(sinceUpdatedAt, sinceId, pageSize)
+        if (rpcResult.isSuccess) {
+            return@withContext rpcResult
+        }
+
+        val err = rpcResult.exceptionOrNull()
+        val errMsg = err?.message.orEmpty()
+        if (errMsg.contains("PGRST202") || errMsg.contains("Could not find the function", ignoreCase = true) || errMsg.contains("404")) {
+            Log.w(TAG, "get_contacts_delta RPC not available on server; falling back to PostgREST keyset query: $errMsg")
+            return@withContext fetchContactsDeltaPostgrest(sinceUpdatedAt, sinceId, pageSize)
+        }
+
+        Result.failure(err ?: Exception("Unknown error in fetchContactsDelta"))
+    }
+
+    suspend fun softDeletePersonRemote(personId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val client = getClient()
+            val now = formatTimestamp(System.currentTimeMillis())
+            try {
+                client.postgrest.rpc(
+                    function = "soft_delete_person",
+                    parameters = mapOf("p_person_id" to personId)
+                )
+                return@withContext Result.success(true)
+            } catch (rpcErr: Exception) {
+                client.from(SupabaseDefaults.TABLE_PEOPLE).update(
+                    mapOf("deleted_at" to now, Fields.UPDATED_AT to now)
+                ) {
+                    filter { eq(Fields.ID, personId) }
+                }
+                client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS).update(
+                    mapOf("deleted_at" to now, Fields.UPDATED_AT to now)
+                ) {
+                    filter { eq(Fields.PERSON_ID, personId) }
+                }
+                client.from(SupabaseDefaults.TABLE_CONTACT_ALIASES).update(
+                    mapOf("deleted_at" to now, Fields.UPDATED_AT to now)
+                ) {
+                    filter { eq(Fields.PERSON_ID, personId) }
+                }
+                Result.success(true)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error soft-deleting person $personId: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    fun isRateLimitException(e: Throwable): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return msg.contains("429") || msg.contains("rate limit") || msg.contains("too many requests")
+    }
+
+    fun isAuthExpiredException(e: Throwable): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return msg.contains("401") || msg.contains("jwt") || msg.contains("expired") || msg.contains("unauthorized")
+    }
+
+    fun isRetryableException(e: Throwable): Boolean {
+        if (isRateLimitException(e) || isAuthExpiredException(e)) return true
+        val msg = e.message.orEmpty().lowercase()
+        return msg.contains("timeout") || msg.contains("connect") || msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504") || e is java.io.IOException
     }
 }
