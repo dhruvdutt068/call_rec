@@ -42,8 +42,8 @@ class SupabaseConfigTest {
         assertEquals("calls_log", SupabaseDefaults.TABLE_CALLS_LOG)
         assertEquals("lead_communications", SupabaseDefaults.TABLE_LEAD_COMMUNICATIONS)
         assertEquals("resolve_and_attach_contact", SupabaseDefaults.RPC_RESOLVE_AND_ATTACH_CONTACT)
-        assertEquals("allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET)
-        assertEquals("gs://allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET_URL)
+        assertEquals("allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET)
+        assertEquals("gs://allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET_URL)
     }
 
     @Test
@@ -77,5 +77,6 @@ class SupabaseConfigTest {
         val client2 = service.getClient()
         assertSame("SupabaseService must reuse a single shared SupabaseClient instance", client1, client2)
         assertTrue(client1.supabaseUrl.contains("nmhgdhehsfcootlqwumw.supabase.co"))
+        assertTrue("Auth plugin must be installed on SupabaseClient", service.getAuth() != null)
     }
 }
