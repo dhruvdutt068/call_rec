@@ -82,6 +82,7 @@ fun DialerScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = Slate950,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             DialerFab(
                 isDialpadOpen = uiState.mode == DialerMode.Dialpad,
@@ -147,9 +148,8 @@ private fun DialerFab(
         shape = CircleShape,
         elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
         modifier = modifier
-            .navigationBarsPadding()
-            .padding(bottom = 12.dp, end = 4.dp)
-            .size(58.dp)
+            .padding(bottom = 6.dp, end = 4.dp)
+            .size(56.dp)
     ) {
         AnimatedContent(
             targetState = isDialpadOpen,
@@ -264,28 +264,36 @@ private fun CallLogsModeView(
             // Filter chips and Sort button row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LazyRow(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(end = 8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(end = 4.dp)
                 ) {
                     items(filterOptions) { (key, label) ->
                         val isSelected = (uiState.activeFilter ?: "ALL") == key
                         FilterChip(
                             selected = isSelected,
                             onClick = { onAction(DialerUiAction.SetFilter(key)) },
-                            label = { Text(label, style = CallogTypography.statusLabel) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = CallogTypography.statusLabel,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            },
                             shape = CallogShapes.pill,
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Teal500.copy(alpha = 0.25f),
-                                selectedLabelColor = Teal300,
-                                containerColor = Slate900,
-                                labelColor = Slate400
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             border = FilterChipDefaults.filterChipBorder(
-                                borderColor = if (isSelected) Teal500 else Slate800,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
                                 enabled = true,
                                 selected = isSelected
                             )
@@ -296,34 +304,35 @@ private fun CallLogsModeView(
                 // Sort Selector Trigger
                 Box {
                     Surface(
-                        shape = CallogShapes.interactive,
-                        color = Slate900,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Slate800),
+                        shape = CallogShapes.pill,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
-                            .clip(CallogShapes.interactive)
+                            .height(32.dp)
+                            .clip(CallogShapes.pill)
                             .clickable { showSortMenu = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FilterList,
                                 contentDescription = "Sort order",
-                                tint = Teal400,
-                                modifier = Modifier.size(16.dp)
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = sortOptions.firstOrNull { it.first == uiState.activeSort }?.second?.split(" ")?.first() ?: "Sort",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Slate300
+                                style = CallogTypography.statusLabel,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
                                 contentDescription = null,
-                                tint = Slate400,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }

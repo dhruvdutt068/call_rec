@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.callog.core.telecom.TelecomRoleHelper
 import com.example.callog.core.utils.ConnectionState
 import com.example.callog.core.utils.ConnectivityService
+import com.example.callog.domain.repository.AuthRepository
 import com.example.callog.domain.service.SyncManager
 import com.example.callog.presentation.navigation.NavGraph
 import com.example.callog.presentation.theme.*
@@ -52,6 +54,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var connectivityService: ConnectivityService
 
+    @Inject
+    lateinit var authRepository: AuthRepository
+
     private val callViewModel: com.example.callog.presentation.viewmodel.CallViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,16 +68,22 @@ class MainActivity : ComponentActivity() {
         // Schedule periodic background sync to run every 15 minutes in the background
         syncManager.schedulePeriodicSync(15)
 
-        // Trigger an immediate sync on app launch
-        syncManager.startSync()
+        // Trigger an immediate sync on app launch only if authenticated
+        lifecycleScope.launch {
+            if (authRepository.ensureValidSession()) {
+                syncManager.startSync()
+            }
+        }
 
-        // Automatically trigger sync when connectivity is restored
+        // Automatically trigger sync when connectivity is restored (only if authenticated)
         lifecycleScope.launch {
             var previousState: ConnectionState? = null
             connectivityService.connectionStateFlow.collect { state ->
                 if (previousState == ConnectionState.OFFLINE && state != ConnectionState.OFFLINE) {
-                    android.util.Log.i("MainActivity", "Network connection restored. Running sync.")
-                    syncManager.startSync()
+                    if (authRepository.isAuthenticated()) {
+                        android.util.Log.i("MainActivity", "Network connection restored. Running sync.")
+                        syncManager.startSync()
+                    }
                 }
                 previousState = state
             }
@@ -82,7 +93,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val prefs = remember { context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
-            var darkTheme by remember { mutableStateOf(prefs.getBoolean("dark_theme", false)) }
+            val systemDark = isSystemInDarkTheme()
+            var darkTheme by remember {
+                mutableStateOf(
+                    if (prefs.contains("dark_theme")) prefs.getBoolean("dark_theme", systemDark) else systemDark
+                )
+            }
 
             // Permission requester for full telephony & call management
             val permissionsToRequest = remember {
@@ -114,16 +130,6 @@ class MainActivity : ComponentActivity() {
                 permissionLauncher.launch(permissionsToRequest)
             }
 
-            // Default Phone App / Dialer Role check
-            var isDefaultDialer by remember { mutableStateOf(TelecomRoleHelper.isDefaultDialer(context)) }
-            var bannerDismissed by remember { mutableStateOf(false) }
-
-            val dialerRoleLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.StartActivityForResult()
-            ) {
-                isDefaultDialer = TelecomRoleHelper.isDefaultDialer(context)
-            }
-
             val activeCall by callViewModel.activeCallSession.collectAsStateWithLifecycle()
             val allCalls by callViewModel.callSessions.collectAsStateWithLifecycle()
 
@@ -136,68 +142,6 @@ class MainActivity : ComponentActivity() {
                     val analyticsViewModel = hiltViewModel<com.example.callog.presentation.viewmodel.AnalyticsViewModel>()
 
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Prominent Default Dialer Banner if not yet default phone app
-                        AnimatedVisibility(visible = !isDefaultDialer && !bannerDismissed) {
-                            Surface(
-                                color = AllSetBlue,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .statusBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PhoneInTalk,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Enable Full Call Management",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                        Text(
-                                            text = "Set Callog as Default Phone App for in-call CRM cards & caller ID.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.9f)
-                                        )
-                                    }
-                                    Button(
-                                        onClick = {
-                                            TelecomRoleHelper.createRequestDialerRoleIntent(context)?.let { intent ->
-                                                dialerRoleLauncher.launch(intent)
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color.White,
-                                            contentColor = AllSetBlue
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text("Set Default", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    IconButton(
-                                        onClick = { bannerDismissed = true },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Dismiss",
-                                            tint = Color.White.copy(alpha = 0.8f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         // Ongoing / Active Call Banner for 1-tap return to InCallActivity with multi-call swap
                         OngoingCallBanner(
                             session = activeCall,

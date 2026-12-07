@@ -198,20 +198,24 @@ fun CrmNav3Container(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
+            val deviceOwnerName by callViewModel.deviceOwnerName.collectAsState()
+            val devicePhoneNumber by callViewModel.devicePhoneNumber.collectAsState()
+
             ModalDrawerSheet(
-                drawerContainerColor = Slate900,
-                drawerContentColor = Slate50,
-                modifier = Modifier.width(320.dp)
+                drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.width(300.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        // 1. Drawer Header Banner
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        // 1. Clean Executive Brand Header
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.Transparent,
@@ -219,18 +223,18 @@ fun CrmNav3Container(
                                 .fillMaxWidth()
                                 .background(
                                     brush = Brush.linearGradient(
-                                        colors = listOf(AllSetBlue, AllSetLavender, Slate800)
+                                        colors = listOf(AllSetBlue, Color(0xFF6366F1))
                                     ),
                                     shape = RoundedCornerShape(16.dp)
                                 )
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -243,462 +247,207 @@ fun CrmNav3Container(
                                             imageVector = Icons.Default.PhoneInTalk,
                                             contentDescription = null,
                                             tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     Column {
                                         Text(
-                                            text = "Callog Enterprise",
+                                            text = "AllSet CRM",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White
                                         )
                                         Text(
-                                            text = "Call Vault & CRM Hub",
+                                            text = deviceOwnerName.ifBlank { "Sales Call Workspace" },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.8f)
+                                            color = Color.White.copy(alpha = 0.88f)
                                         )
                                     }
                                 }
 
-                                if (activeSims.isNotEmpty()) {
+                                if (devicePhoneNumber.isNotBlank()) {
                                     Text(
-                                        text = "Active Lines: ${activeSims.joinToString(", ") { it.displayName }}",
+                                        text = devicePhoneNumber,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.9f)
+                                        color = Color.White.copy(alpha = 0.78f)
                                     )
                                 }
                             }
                         }
 
-                        // 2. Default Dialer Role Status Card
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isDefaultDialer) Green500.copy(alpha = 0.12f) else Amber500.copy(alpha = 0.15f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isDefaultDialer) Green500.copy(alpha = 0.3f) else Amber500.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                        // 2. Compact Default Phone App prompt (shown only when not set)
+                        if (!isDefaultDialer) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Amber500.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Amber500.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        imageVector = if (isDefaultDialer) Icons.Default.VerifiedUser else Icons.Default.WarningAmber,
-                                        contentDescription = null,
-                                        tint = if (isDefaultDialer) Green500 else Amber500,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = if (isDefaultDialer) "Default Phone App" else "Default Role Required",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isDefaultDialer) Green500 else Amber500
-                                    )
-                                }
-
-                                if (!isDefaultDialer) {
-                                    FilledTonalButton(
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhoneInTalk,
+                                            contentDescription = null,
+                                            tint = Amber500,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Set Default Phone App",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    TextButton(
                                         onClick = {
                                             val intent = TelecomRoleHelper.createRequestDialerRoleIntent(context)
                                             if (intent != null) {
                                                 roleLauncher.launch(intent)
                                             }
                                         },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = Amber500,
-                                            contentColor = Slate950
-                                        )
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
                                         Text(
                                             "Enable",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Amber500
                                         )
                                     }
                                 }
                             }
                         }
 
-                        HorizontalDivider(color = Slate800)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        // 3. Navigation Drawer Menu Items
+                        // 3. Focused CRM Workspace Menu (non-redundant screens only)
                         Text(
-                            text = "Core Telephony",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Slate400,
-                            fontWeight = FontWeight.SemiBold
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Dialpad, contentDescription = null) },
-                            label = { Text("Dialer & Keypad") },
-                            selected = multiStack.selectedTab == CrmBottomTab.DIALER,
-                            onClick = {
-                                multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = true)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = Teal500.copy(alpha = 0.2f),
-                                selectedIconColor = Teal300,
-                                selectedTextColor = Slate50,
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.History, contentDescription = null) },
-                            label = { Text("Call Logs & History") },
-                            selected = multiStack.selectedTab == CrmBottomTab.DIALER,
-                            onClick = {
-                                multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = true)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = Teal500.copy(alpha = 0.2f),
-                                selectedIconColor = Teal300,
-                                selectedTextColor = Slate50,
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.People, contentDescription = null) },
-                            label = { Text("Contacts & Leads") },
-                            selected = multiStack.selectedTab == CrmBottomTab.CONTACTS,
-                            onClick = {
-                                multiStack.selectTab(CrmBottomTab.CONTACTS, popToRootIfSelected = true)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = Teal500.copy(alpha = 0.2f),
-                                selectedIconColor = Teal300,
-                                selectedTextColor = Slate50,
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
-                            label = { Text("Recording Vault") },
-                            selected = multiStack.selectedTab == CrmBottomTab.RECORDINGS,
-                            onClick = {
-                                multiStack.selectTab(CrmBottomTab.RECORDINGS, popToRootIfSelected = true)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = Teal500.copy(alpha = 0.2f),
-                                selectedIconColor = Teal300,
-                                selectedTextColor = Slate50,
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        HorizontalDivider(color = Slate800)
-
-                        Text(
-                            text = "CRM & Productivity",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Slate400,
-                            fontWeight = FontWeight.SemiBold
+                            text = "WORKSPACE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                         )
 
                         NavigationDrawerItem(
                             icon = { Icon(Icons.Default.Analytics, contentDescription = null) },
-                            label = { Text("Call Analytics & Reports") },
-                            selected = false,
+                            label = { Text("Analytics & Reports", fontWeight = FontWeight.Medium) },
+                            selected = multiStack.currentKey == Nav3Key.CrmTab.Analytics,
                             onClick = {
                                 multiStack.navigate(Nav3Key.CrmTab.Analytics)
                                 closeDrawer()
                             },
                             colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Event, contentDescription = null) },
-                            label = { Text("Meetings & Schedule") },
-                            selected = false,
-                            onClick = {
-                                multiStack.navigate(Nav3Key.Meeting.MeetingList)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
 
                         NavigationDrawerItem(
                             icon = { Icon(Icons.Default.TaskAlt, contentDescription = null) },
-                            label = { Text("Tasks & Follow-ups") },
-                            selected = false,
+                            label = { Text("Tasks & Follow-ups", fontWeight = FontWeight.Medium) },
+                            selected = multiStack.currentKey == Nav3Key.Task.TaskList,
                             onClick = {
                                 multiStack.navigate(Nav3Key.Task.TaskList)
                                 closeDrawer()
                             },
                             colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
 
                         NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.LibraryMusic, contentDescription = null) },
-                            label = { Text("Contact Ringtones") },
-                            selected = false,
+                            icon = { Icon(Icons.Default.Event, contentDescription = null) },
+                            label = { Text("Meetings & Schedule", fontWeight = FontWeight.Medium) },
+                            selected = multiStack.currentKey == Nav3Key.Meeting.MeetingList,
                             onClick = {
-                                multiStack.navigate(Nav3Key.CrmTab.CustomContactRingtones)
+                                multiStack.navigate(Nav3Key.Meeting.MeetingList)
                                 closeDrawer()
                             },
                             colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        // Basic Settings screen accessible by anyone
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                            label = { Text("Settings") },
-                            selected = false,
-                            onClick = {
-                                multiStack.navigate(Nav3Key.CrmTab.Settings)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        HorizontalDivider(color = Slate800)
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Preferences & Tools",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Slate400,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Icon(
-                                    imageVector = if (isDeveloperModeActive) Icons.Default.LockOpen else Icons.Default.Lock,
-                                    contentDescription = if (isDeveloperModeActive) "Developer Unlocked" else "Developer Locked",
-                                    tint = if (isDeveloperModeActive) Teal400 else Amber500,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                if (isDeveloperModeActive) {
-                                    Text(
-                                        text = "${autoLockTimeoutMinutes}m",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Teal400.copy(alpha = 0.8f),
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-
-                            if (isDeveloperModeActive) {
-                                TextButton(
-                                    onClick = {
-                                        callViewModel.setDeveloperModeActive(false)
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "Preferences & Tools locked",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Lock", style = MaterialTheme.typography.labelSmall, color = Amber500)
-                                }
-                            } else {
-                                TextButton(
-                                    onClick = {
-                                        navigateOrPromptPin(null, false)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Unlock", style = MaterialTheme.typography.labelSmall, color = Teal400)
-                                }
-                            }
-                        }
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
-                            label = { Text("CRM Ringtone Rules") },
-                            badge = {
-                                if (!isDeveloperModeActive) {
-                                    Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = "Locked",
-                                        tint = Slate500,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            },
-                            selected = false,
-                            onClick = {
-                                navigateOrPromptPin(Nav3Key.CrmTab.RingtoneSettings, false)
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
-                            label = { Text("OEM Recording Setup") },
-                            selected = false,
-                            onClick = {
-                                multiStack.navigate(Nav3Key.CrmTab.RecordingSettings)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Code, contentDescription = null) },
-                            label = { Text("Developer Diagnostics") },
-                            badge = {
-                                if (!isDeveloperModeActive) {
-                                    Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = "Locked",
-                                        tint = Slate500,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            },
-                            selected = false,
-                            onClick = {
-                                navigateOrPromptPin(null, true)
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                unselectedIconColor = Slate400,
-                                unselectedTextColor = Slate300
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
                     }
 
-                    // 4. Drawer Footer
+                    // 4. Clean Drawer Footer
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 16.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        HorizontalDivider(color = Slate800)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DarkMode,
-                                    contentDescription = null,
-                                    tint = Slate400,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Dark Theme",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Slate300
-                                )
-                            }
-                            Switch(
-                                checked = darkTheme,
-                                onCheckedChange = onDarkThemeChange,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Teal300,
-                                    checkedTrackColor = Teal500,
-                                    uncheckedThumbColor = Slate400,
-                                    uncheckedTrackColor = Slate800
-                                )
-                            )
-                        }
-
-                        Button(
-                            onClick = { callViewModel.syncLogs() },
+                        FilledTonalButton(
+                            onClick = {
+                                callViewModel.syncLogs()
+                                closeDrawer()
+                            },
                             enabled = !isSyncing,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Teal500.copy(alpha = 0.2f),
-                                contentColor = Teal300
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         ) {
                             if (isSyncing) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = Teal300
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Syncing Vault...")
+                                Text("Syncing...", fontWeight = FontWeight.SemiBold)
                             } else {
                                 Icon(
                                     imageVector = Icons.Default.CloudSync,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sync Now")
+                                Text("Sync Cloud Data", fontWeight = FontWeight.SemiBold)
                             }
                         }
+
+                        Text(
+                            text = "AllSet CRM • v1.0.0",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
                     }
                 }
             }
         }
     ) {
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 CallogBottomNavigation(
                     selectedTab = multiStack.selectedTab,
@@ -823,25 +572,19 @@ fun CrmNav3Container(
                         )
                     }
 
-                    // --- 7.2 Custom Contact Ringtones Screen (:custCallRIng module) ---
+                    // --- 7.2 Custom Contact Ringtones Screen ---
                     is Nav3Key.CrmTab.CustomContactRingtones -> {
-                        val custRepo = remember(context) {
-                            com.learn.custcallring.repository.ContactsContractRingtoneRepository(context.applicationContext)
-                        }
-                        val custCoordinator = remember(custRepo) {
-                            com.learn.custcallring.coordinator.ContactRingtoneCoordinator(custRepo)
-                        }
-                        val custViewModel: com.learn.custcallring.ui.ContactRingtoneViewModel =
-                            androidx.lifecycle.viewmodel.compose.viewModel(
-                                factory = com.learn.custcallring.ui.ContactRingtoneViewModel.Factory(
-                                    custRepo,
-                                    custCoordinator
-                                )
+                        val contactsEntryPoint = remember(context) {
+                            EntryPointAccessors.fromApplication(
+                                context.applicationContext,
+                                com.example.callog.di.ContactsDirectoryEntryPoint::class.java
                             )
-                        com.learn.custcallring.ui.ContactRingtoneScreen(
-                            viewModel = custViewModel,
-                            modifier = Modifier.fillMaxSize(),
-                            onBackClick = { multiStack.pop() }
+                        }
+                        com.example.callog.presentation.screens.settings.CustomContactRingtonesScreen(
+                            deviceContactsRepository = contactsEntryPoint.deviceContactsRepository(),
+                            contactRingtoneCoordinator = contactsEntryPoint.contactRingtoneCoordinator(),
+                            onBackClick = { multiStack.pop() },
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
 

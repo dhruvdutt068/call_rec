@@ -37,7 +37,7 @@ val Teal500: Color
 
 val Teal300: Color
     @Composable
-    get() = if (isDarkTheme) AllSetBlue else AllSetLavender
+    get() = if (isDarkTheme) AllSetLavender else AllSetBlue
 
 val Amber500: Color
     @Composable
