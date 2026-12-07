@@ -1,6 +1,8 @@
 package com.example.callog.domain.repository
 
+import androidx.paging.PagingData
 import com.example.callog.domain.model.ContactAlias
+import com.example.callog.domain.model.ContactDirectoryItem
 import com.example.callog.domain.model.ContactSyncState
 import com.example.callog.domain.model.Device
 import com.example.callog.domain.model.Person
@@ -8,6 +10,7 @@ import com.example.callog.domain.model.PhoneNumber
 import com.example.callog.domain.model.SyncResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 interface PersonRepository {
     fun getPersonByIdFlow(id: String): Flow<Person?>
@@ -16,6 +19,10 @@ interface PersonRepository {
     suspend fun getAllPeople(): List<Person>
     fun getSyncedPeopleFlow(): Flow<List<Person>>
     suspend fun getSyncedPeople(): List<Person>
+    fun usesPagedCloudContacts(): Boolean = false
+    fun getPagedCloudContacts(query: String = ""): Flow<PagingData<ContactDirectoryItem.Cloud>> = flowOf(PagingData.empty())
+    fun getSyncedCloudContactsCountFlow(): Flow<Int> = flowOf(0)
+    suspend fun getSyncedCloudContactsCount(): Int = 0
     fun searchPeopleFlow(query: String): Flow<List<Person>>
     suspend fun searchPeople(query: String): List<Person>
 

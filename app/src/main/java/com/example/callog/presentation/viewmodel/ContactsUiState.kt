@@ -1,12 +1,15 @@
 package com.example.callog.presentation.viewmodel
 
+import androidx.compose.runtime.Immutable
 import com.example.callog.domain.model.ContactDirectoryItem
 import com.example.callog.domain.model.ContactSource
 
+@Immutable
 data class ContactsUiState(
     val source: ContactSource = ContactSource.CLOUD,
     val query: String = "",
     val contacts: List<ContactDirectoryItem> = emptyList(),
+    val cloudCount: Int = 0,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val hasContactsPermission: Boolean = true,

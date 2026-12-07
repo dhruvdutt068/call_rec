@@ -1,6 +1,10 @@
 package com.example.callog.data.repository
 
 import android.os.Build
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.map
 import com.example.callog.core.diagnostics.DeveloperLogger
 import com.example.callog.core.utils.PhoneNumberNormalizer
 import com.example.callog.data.local.dao.LeadDao
@@ -47,7 +51,7 @@ class PersonRepositoryImpl @Inject constructor(
 
     companion object {
         const val SYNC_ENTITY_GLOBAL_CONTACTS = "GLOBAL_CONTACTS"
-        const val DEFAULT_PAGE_SIZE = 100
+        const val DEFAULT_PAGE_SIZE = 500
         const val TOMBSTONE_RETENTION_MS = 30L * 24 * 60 * 60 * 1000 // 30 days
     }
 
@@ -84,6 +88,52 @@ class PersonRepositoryImpl @Inject constructor(
 
     override fun getSyncedPeopleFlow(): Flow<List<Person>> {
         return personDao.getSyncedPeopleWithDetailsFlow().map { list -> list.map { it.toDomain() } }
+    }
+
+    override fun usesPagedCloudContacts(): Boolean = true
+
+    override fun getPagedCloudContacts(query: String): Flow<PagingData<ContactDirectoryItem.Cloud>> {
+        val cleanQuery = query.trim()
+        return Pager(
+            config = PagingConfig(
+                pageSize = 60,
+                prefetchDistance = 30,
+                initialLoadSize = 90,
+                enablePlaceholders = false
+            ),
+            pagingSourceFactory = { personDao.getPagedSyncedCloudContacts(cleanQuery) }
+        ).flow.map { pagingData ->
+            pagingData.map { row ->
+                val cleanName = row.displayName.trim().ifBlank {
+                    row.companyName?.trim()?.ifBlank { null }
+                        ?: row.primaryPhone
+                        ?: "Unknown Contact"
+                }
+                ContactDirectoryItem.Cloud(
+                    person = Person(
+                        id = row.id,
+                        displayName = cleanName,
+                        companyName = row.companyName,
+                        notes = row.notes,
+                        createdAt = row.createdAt,
+                        updatedAt = row.updatedAt,
+                        syncStatus = "SYNCED"
+                    ),
+                    displayName = cleanName,
+                    primaryPhone = row.primaryPhone,
+                    companyName = row.companyName,
+                    aliasCount = row.aliasCount
+                )
+            }
+        }
+    }
+
+    override fun getSyncedCloudContactsCountFlow(): Flow<Int> {
+        return personDao.getSyncedPeopleCountFlow()
+    }
+
+    override suspend fun getSyncedCloudContactsCount(): Int = withContext(Dispatchers.IO) {
+        personDao.getSyncedPeopleCount()
     }
 
     override suspend fun getSyncedPeople(): List<Person> = withContext(Dispatchers.IO) {
@@ -474,6 +524,32 @@ class PersonRepositoryImpl @Inject constructor(
     }
 
     private suspend fun executeDeltaSyncPass(forceFull: Boolean): Result<SyncResult> {
+        _syncState.value = ContactSyncState.Syncing("Syncing remote device directory...", 0)
+        // Ensure all remote devices exist in Room before applying aliases (prevents FK constraint code 787)
+        try {
+            val remoteDevices = supabaseService.fetchGlobalDevices().getOrNull().orEmpty()
+            if (remoteDevices.isNotEmpty()) {
+                val deviceEntities = remoteDevices
+                    .filter { it.id.isNotBlank() }
+                    .map { d ->
+                        DeviceEntity(
+                            id = d.id,
+                            deviceName = d.deviceName.ifBlank { "Device ${d.id}" },
+                            devicePhone = d.devicePhone,
+                            deviceIdentifier = d.deviceIdentifier.ifBlank { d.id },
+                            createdAt = parseTimestamp(d.createdAt),
+                            updatedAt = parseTimestamp(d.updatedAt),
+                            lastSyncAt = d.lastSyncAt?.let { parseTimestamp(it) }
+                        )
+                    }
+                if (deviceEntities.isNotEmpty()) {
+                    personDao.insertDevicesIgnore(deviceEntities)
+                }
+            }
+        } catch (e: Exception) {
+            DeveloperLogger.warning("DEVICE_PREFETCH_WARNING", "Non-fatal error prefetching remote devices: ${e.message}")
+        }
+
         _syncState.value = ContactSyncState.Syncing("Reading local checkpoint...", 0)
         val savedCursor = personDao.getSyncCursor(SYNC_ENTITY_GLOBAL_CONTACTS)
 
@@ -491,6 +567,9 @@ class PersonRepositoryImpl @Inject constructor(
 
         var currentSinceUpdatedAt: String? = if (shouldFullSync) null else formatTimestamp(savedCursor!!.lastUpdatedAt)
         var currentSinceId: String? = if (shouldFullSync) null else savedCursor!!.lastId
+        val cursorDataOlderThanRpcWindow = savedCursor != null && (now - savedCursor.lastUpdatedAt > 25L * 24 * 60 * 60 * 1000)
+        var usePostgrestFullSync = shouldFullSync || cursorDataOlderThanRpcWindow
+        var hasResetForStaleCursor = false
         var pageIndex = 0
         var totalUpserted = 0
         var totalDeleted = 0
@@ -510,7 +589,8 @@ class PersonRepositoryImpl @Inject constructor(
                 val fetchResult = supabaseService.fetchContactsDelta(
                     sinceUpdatedAt = currentSinceUpdatedAt,
                     sinceId = currentSinceId,
-                    pageSize = DEFAULT_PAGE_SIZE
+                    pageSize = DEFAULT_PAGE_SIZE,
+                    bypassRpcStaleCheck = usePostgrestFullSync
                 )
                 if (fetchResult.isSuccess) {
                     pageResponse = fetchResult.getOrThrow()
@@ -535,14 +615,23 @@ class PersonRepositoryImpl @Inject constructor(
                 return Result.failure(err)
             }
 
-            // Stale cursor indicated by server:
+            // Stale cursor indicated by server (guard against infinite loop during full sync of >30-day-old records):
             if (pageResponse.requiresFullSync) {
-                DeveloperLogger.warning("SERVER_STALE_CURSOR", "Server indicated tombstone retention boundary exceeded. Resetting cache & starting initial sync.")
-                personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
-                currentSinceUpdatedAt = null
-                currentSinceId = null
-                pageIndex = 0
-                continue
+                if (!hasResetForStaleCursor && pageIndex == 1) {
+                    hasResetForStaleCursor = true
+                    usePostgrestFullSync = true
+                    DeveloperLogger.warning("SERVER_STALE_CURSOR", "Server indicated tombstone retention boundary exceeded. Switching to full PostgREST keyset sync.")
+                    personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
+                    currentSinceUpdatedAt = null
+                    currentSinceId = null
+                    pageIndex = 0
+                    continue
+                } else {
+                    // Mid-pagination stale boundary hit on RPC: seamlessly switch to PostgREST keyset pagination from current cursor
+                    usePostgrestFullSync = true
+                    pageIndex--
+                    continue
+                }
             }
 
             val contacts = pageResponse.contacts
@@ -647,14 +736,29 @@ class PersonRepositoryImpl @Inject constructor(
                 requiresFullSync = false
             )
 
-            // Atomic Room batch application: data commit + cursor checkpoint in single transaction
+            // Ensure any deviceId referenced by incoming aliases exists in Room (prevents SQLite FK code 787)
+            val missingDevicePlaceholders = aliasesToUpsert
+                .map { it.deviceId.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .map { devId ->
+                    DeviceEntity(
+                        id = devId,
+                        deviceName = "Remote Device ($devId)",
+                        devicePhone = "",
+                        deviceIdentifier = devId
+                    )
+                }
+
+            // Atomic Room batch application: devices + data commit + cursor checkpoint in single transaction
             try {
                 personDao.applySyncBatch(
                     peopleToUpsert = peopleToUpsert.distinctBy { it.id },
                     phoneNumbersToUpsert = phonesToUpsert.distinctBy { it.normalizedNumber },
                     aliasesToUpsert = aliasesToUpsert.distinctBy { "${it.deviceId}_${it.androidContactId}_${it.normalizedNumber}" },
                     peopleIdsToDelete = peopleIdsToDelete,
-                    cursor = newCursor
+                    cursor = newCursor,
+                    devicesToEnsure = missingDevicePlaceholders
                 )
                 DeveloperLogger.info("DELTA_PAGE_COMMITTED", "Committed page $pageIndex (${contacts.size} records) to Room. Next cursor: (updated_at=$checkpointUpdatedAt, id=$checkpointId).")
             } catch (dbErr: Exception) {

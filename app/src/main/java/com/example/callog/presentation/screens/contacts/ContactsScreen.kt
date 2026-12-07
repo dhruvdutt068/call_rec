@@ -26,6 +26,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import com.example.callog.domain.model.ContactDirectoryItem
 import com.example.callog.domain.model.ContactSource
 import com.example.callog.presentation.components.*
@@ -53,8 +57,13 @@ fun ContactsScreen(
 ) {
     val context = LocalContext.current
     val uiState by contactsViewModel.uiState.collectAsState()
+    val pagedCloudContacts = if (contactsViewModel.usesPagedCloud) {
+        contactsViewModel.pagedCloudContacts.collectAsLazyPagingItems()
+    } else {
+        null
+    }
 
-    // Trigger initial Supabase sync once, safely after the ViewModel is fully initialized.
+    // Trigger initial sync once, safely after the ViewModel is fully initialized.
     LaunchedEffect(Unit) {
         contactsViewModel.triggerInitialSync()
     }
@@ -70,6 +79,7 @@ fun ContactsScreen(
 
     ContactsContent(
         state = uiState,
+        pagedCloudContacts = pagedCloudContacts,
         onEvent = { contactsViewModel.onEvent(it) },
         onCallClick = { phone ->
             val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
@@ -124,7 +134,8 @@ fun ContactsContent(
     onCallClick: (String) -> Unit,
     onContactClick: (ContactDirectoryItem) -> Unit,
     modifier: Modifier = Modifier,
-    onMenuClick: (() -> Unit)? = null
+    onMenuClick: (() -> Unit)? = null,
+    pagedCloudContacts: LazyPagingItems<ContactDirectoryItem.Cloud>? = null
 ) {
     val context = LocalContext.current
     var showAddContactDialog by remember { mutableStateOf(false) }
@@ -145,8 +156,9 @@ fun ContactsContent(
         "Search phone contacts & numbers..."
     }
 
-    val cloudGroups = remember(state.contacts, state.source) {
-        if (state.source == ContactSource.CLOUD) {
+    // Only run O(N) grouping for non-paged fallback/preview mode; Paging 3 streams canonical rows directly
+    val cloudGroups = remember(state.contacts, state.source, pagedCloudContacts == null) {
+        if (state.source == ContactSource.CLOUD && pagedCloudContacts == null) {
             groupCloudContacts(state.contacts.filterIsInstance<ContactDirectoryItem.Cloud>())
         } else {
             emptyList()
@@ -157,6 +169,7 @@ fun ContactsContent(
 
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             CallogAppBarWithSearch(
                 query = state.query,
@@ -220,6 +233,7 @@ fun ContactsContent(
             // Material 3 Primary Tab Row: Cloud vs Device
             ContactSourceTabs(
                 selected = state.source,
+                cloudCount = state.cloudCount,
                 onSelected = { onEvent(ContactsEvent.SelectSource(it)) }
             )
 
@@ -254,6 +268,16 @@ fun ContactsContent(
                         )
                     }
                 }
+            }
+
+            val isCloudPagedMode = state.source == ContactSource.CLOUD && pagedCloudContacts != null
+            val isCloudInitialLoading = isCloudPagedMode &&
+                pagedCloudContacts!!.loadState.refresh is LoadState.Loading &&
+                pagedCloudContacts.itemCount == 0
+            val isListEmpty = if (isCloudPagedMode) {
+                pagedCloudContacts!!.itemCount == 0 && pagedCloudContacts.loadState.refresh !is LoadState.Loading
+            } else {
+                state.contacts.isEmpty()
             }
 
             // Check Device tab permissions state
@@ -302,7 +326,16 @@ fun ContactsContent(
                         }
                     }
                 }
-            } else if (state.contacts.isEmpty()) {
+            } else if (isCloudInitialLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            } else if (isListEmpty) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -344,10 +377,28 @@ fun ContactsContent(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 80.dp)
                 ) {
-                    if (state.source == ContactSource.CLOUD) {
+                    if (isCloudPagedMode) {
+                        val lazyItems = pagedCloudContacts!!
+                        items(
+                            count = lazyItems.itemCount,
+                            key = lazyItems.itemKey { "cloud_${it.person.id}" },
+                            contentType = { "cloud_contact" }
+                        ) { index ->
+                            val item = lazyItems[index]
+                            if (item != null) {
+                                CloudContactCard(
+                                    item = item,
+                                    duplicateCount = 1,
+                                    onClick = { onContactClick(item) },
+                                    onCallClick = onCallClick
+                                )
+                            }
+                        }
+                    } else if (state.source == ContactSource.CLOUD) {
                         items(
                             items = cloudGroups,
-                            key = { "cloud_group_${it.key}" }
+                            key = { "cloud_group_${it.key}" },
+                            contentType = { "cloud_contact" }
                         ) { group ->
                             CloudContactCard(
                                 item = group.primaryItem,
@@ -369,6 +420,12 @@ fun ContactsContent(
                                 when (item) {
                                     is ContactDirectoryItem.Cloud -> "cloud_${item.person.id}"
                                     is ContactDirectoryItem.Device -> "device_${item.contactId}"
+                                }
+                            },
+                            contentType = { item ->
+                                when (item) {
+                                    is ContactDirectoryItem.Cloud -> "cloud_contact"
+                                    is ContactDirectoryItem.Device -> "device_contact"
                                 }
                             }
                         ) { item ->
@@ -425,6 +482,7 @@ fun ContactsContent(
 /**
  * Data holder representing a consolidated group of duplicate Cloud CRM contacts.
  */
+@Immutable
 data class CloudContactGroup(
     val key: String,
     val primaryItem: ContactDirectoryItem.Cloud,
@@ -438,54 +496,96 @@ data class CloudContactGroup(
 }
 
 /**
- * Clusters Cloud contacts into groups based on matching normalized names or overlapping phone numbers.
+ * Clusters Cloud contacts into groups based on matching normalized names or overlapping phone numbers
+ * in O(N * alpha(N)) using Disjoint Set Union (Union-Find) + HashMaps.
  */
 fun groupCloudContacts(items: List<ContactDirectoryItem.Cloud>): List<CloudContactGroup> {
-    if (items.isEmpty()) return emptyList()
+    val n = items.size
+    if (n == 0) return emptyList()
 
-    val groups = mutableListOf<MutableList<ContactDirectoryItem.Cloud>>()
+    val parent = IntArray(n) { it }
+    val rank = IntArray(n)
 
-    fun getNormalizedPhones(item: ContactDirectoryItem.Cloud): Set<String> {
-        val phones = mutableSetOf<String>()
+    fun find(x: Int): Int {
+        var root = x
+        while (parent[root] != root) {
+            root = parent[root]
+        }
+        var cur = x
+        while (parent[cur] != root) {
+            val next = parent[cur]
+            parent[cur] = root
+            cur = next
+        }
+        return root
+    }
+
+    fun union(a: Int, b: Int) {
+        val ra = find(a)
+        val rb = find(b)
+        if (ra == rb) return
+        when {
+            rank[ra] < rank[rb] -> parent[ra] = rb
+            rank[ra] > rank[rb] -> parent[rb] = ra
+            else -> {
+                parent[rb] = ra
+                rank[ra]++
+            }
+        }
+    }
+
+    fun normalizePhoneKey(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            if (ch in '0'..'9') sb.append(ch)
+        }
+        val len = sb.length
+        return when {
+            len >= 10 -> sb.substring(len - 10)
+            len > 0 -> sb.toString()
+            else -> ""
+        }
+    }
+
+    val idToIdx = HashMap<String, Int>(n * 2)
+    val nameToIdx = HashMap<String, Int>(n * 2)
+    val phoneToIdx = HashMap<String, Int>(n * 2)
+
+    for (i in 0 until n) {
+        val item = items[i]
+        val prevId = idToIdx.putIfAbsent(item.person.id, i)
+        if (prevId != null) union(prevId, i)
+
+        val normName = item.displayName.trim().lowercase()
+        if (normName.isNotEmpty()) {
+            val prevName = nameToIdx.putIfAbsent(normName, i)
+            if (prevName != null) union(prevName, i)
+        }
+
         item.primaryPhone?.let { p ->
-            val digits = p.filter { it.isDigit() }
-            if (digits.length >= 7) phones.add(digits.takeLast(10))
-            else if (digits.isNotEmpty()) phones.add(digits)
+            val key = normalizePhoneKey(p)
+            if (key.isNotEmpty()) {
+                val prevPhone = phoneToIdx.putIfAbsent(key, i)
+                if (prevPhone != null) union(prevPhone, i)
+            }
         }
-        item.person.phoneNumbers.forEach { pn ->
-            val digits = pn.normalizedNumber.ifBlank { pn.phoneNumber }.filter { it.isDigit() }
-            if (digits.length >= 7) phones.add(digits.takeLast(10))
-            else if (digits.isNotEmpty()) phones.add(digits)
-        }
-        return phones
-    }
-
-    fun areDuplicates(a: ContactDirectoryItem.Cloud, b: ContactDirectoryItem.Cloud): Boolean {
-        if (a.person.id == b.person.id) return true
-
-        val nameA = a.displayName.trim().lowercase()
-        val nameB = b.displayName.trim().lowercase()
-        val nameMatch = nameA.isNotBlank() && nameA == nameB
-
-        val phonesA = getNormalizedPhones(a)
-        val phonesB = getNormalizedPhones(b)
-        val phoneMatch = phonesA.isNotEmpty() && phonesB.isNotEmpty() && phonesA.intersect(phonesB).isNotEmpty()
-
-        return nameMatch || phoneMatch
-    }
-
-    for (item in items) {
-        val matchingGroup = groups.firstOrNull { group ->
-            group.any { existing -> areDuplicates(existing, item) }
-        }
-        if (matchingGroup != null) {
-            matchingGroup.add(item)
-        } else {
-            groups.add(mutableListOf(item))
+        for (pn in item.person.phoneNumbers) {
+            val raw = pn.normalizedNumber.ifBlank { pn.phoneNumber }
+            val key = normalizePhoneKey(raw)
+            if (key.isNotEmpty()) {
+                val prevPhone = phoneToIdx.putIfAbsent(key, i)
+                if (prevPhone != null) union(prevPhone, i)
+            }
         }
     }
 
-    return groups.map { groupList ->
+    val groupedByRoot = LinkedHashMap<Int, MutableList<ContactDirectoryItem.Cloud>>(n)
+    for (i in 0 until n) {
+        val root = find(i)
+        groupedByRoot.getOrPut(root) { mutableListOf() }.add(items[i])
+    }
+
+    return groupedByRoot.values.map { groupList ->
         CloudContactGroup(
             key = groupList.first().person.id,
             primaryItem = groupList.first(),
@@ -651,6 +751,7 @@ private fun DuplicateContactSelectionDialog(
 @Composable
 private fun ContactSourceTabs(
     selected: ContactSource,
+    cloudCount: Int = 0,
     onSelected: (ContactSource) -> Unit
 ) {
     PrimaryTabRow(
@@ -662,7 +763,8 @@ private fun ContactSourceTabs(
             selected = selected == ContactSource.CLOUD,
             onClick = { onSelected(ContactSource.CLOUD) },
             text = {
-                Text("Cloud", fontWeight = if (selected == ContactSource.CLOUD) FontWeight.Bold else FontWeight.Normal)
+                val label = if (cloudCount > 0) "Cloud ($cloudCount)" else "Cloud"
+                Text(label, fontWeight = if (selected == ContactSource.CLOUD) FontWeight.Bold else FontWeight.Normal)
             },
             icon = {
                 Icon(

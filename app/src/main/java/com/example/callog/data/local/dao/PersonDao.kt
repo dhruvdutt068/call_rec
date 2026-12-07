@@ -1,8 +1,25 @@
 package com.example.callog.data.local.dao
 
+import androidx.paging.PagingSource
 import androidx.room.*
 import com.example.callog.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
+
+/**
+ * Lightweight flat SQLite projection for rendering Cloud Contacts in Paging 3
+ * without hydrating full @Relation PersonWithDetails object graphs.
+ */
+data class CloudContactSummaryRow(
+    val id: String,
+    val displayName: String,
+    val companyName: String?,
+    val notes: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val primaryPhone: String?,
+    val phoneCount: Int,
+    val aliasCount: Int
+)
 
 @Dao
 interface PersonDao {
@@ -46,6 +63,65 @@ interface PersonDao {
     @Transaction
     @Query("SELECT * FROM people WHERE syncStatus = 'SYNCED' AND deletedAt IS NULL ORDER BY displayName ASC")
     suspend fun getSyncedPeopleWithDetails(): List<PersonWithDetails>
+
+    /**
+     * Paged, lightweight projection for Cloud Contacts directory (O(pageSize) memory & query time).
+     * Performs indexed SQLite search across displayName, companyName, phone_numbers, and contact_aliases.
+     */
+    @Query("""
+        SELECT
+            p.id AS id,
+            p.displayName AS displayName,
+            p.companyName AS companyName,
+            p.notes AS notes,
+            p.createdAt AS createdAt,
+            p.updatedAt AS updatedAt,
+            (
+                SELECT pn.phoneNumber
+                FROM phone_numbers pn
+                WHERE pn.personId = p.id AND pn.deletedAt IS NULL
+                ORDER BY pn.isPrimary DESC, pn.createdAt ASC
+                LIMIT 1
+            ) AS primaryPhone,
+            (
+                SELECT COUNT(*)
+                FROM phone_numbers pn
+                WHERE pn.personId = p.id AND pn.deletedAt IS NULL
+            ) AS phoneCount,
+            (
+                SELECT COUNT(*)
+                FROM contact_aliases ca
+                WHERE ca.personId = p.id AND ca.deletedAt IS NULL
+            ) AS aliasCount
+        FROM people p
+        WHERE p.syncStatus = 'SYNCED'
+          AND p.deletedAt IS NULL
+          AND (
+              :query = ''
+              OR p.displayName LIKE '%' || :query || '%'
+              OR (p.companyName IS NOT NULL AND p.companyName LIKE '%' || :query || '%')
+              OR EXISTS (
+                  SELECT 1 FROM phone_numbers pn
+                  WHERE pn.personId = p.id
+                    AND pn.deletedAt IS NULL
+                    AND (pn.phoneNumber LIKE '%' || :query || '%' OR pn.normalizedNumber LIKE '%' || :query || '%')
+              )
+              OR EXISTS (
+                  SELECT 1 FROM contact_aliases ca
+                  WHERE ca.personId = p.id
+                    AND ca.deletedAt IS NULL
+                    AND ca.aliasName LIKE '%' || :query || '%'
+              )
+          )
+        ORDER BY p.displayName COLLATE NOCASE ASC, p.id ASC
+    """)
+    fun getPagedSyncedCloudContacts(query: String): PagingSource<Int, CloudContactSummaryRow>
+
+    @Query("SELECT COUNT(*) FROM people WHERE syncStatus = 'SYNCED' AND deletedAt IS NULL")
+    fun getSyncedPeopleCountFlow(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM people WHERE syncStatus = 'SYNCED' AND deletedAt IS NULL")
+    suspend fun getSyncedPeopleCount(): Int
 
     @Query("SELECT * FROM people WHERE syncStatus != 'SYNCED' AND deletedAt IS NULL")
     suspend fun getPendingPeople(): List<PersonEntity>
@@ -170,6 +246,9 @@ interface PersonDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDevices(devices: List<DeviceEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDevicesIgnore(devices: List<DeviceEntity>)
+
     @Query("SELECT * FROM devices WHERE id = :id")
     suspend fun getDeviceById(id: String): DeviceEntity?
 
@@ -215,8 +294,12 @@ interface PersonDao {
         phoneNumbersToUpsert: List<PhoneNumberEntity>,
         aliasesToUpsert: List<ContactAliasEntity>,
         peopleIdsToDelete: List<String>,
-        cursor: SyncCursorEntity
+        cursor: SyncCursorEntity,
+        devicesToEnsure: List<DeviceEntity> = emptyList()
     ) {
+        if (devicesToEnsure.isNotEmpty()) {
+            insertDevicesIgnore(devicesToEnsure)
+        }
         if (peopleToUpsert.isNotEmpty()) {
             insertPeople(peopleToUpsert)
         }
@@ -224,7 +307,11 @@ interface PersonDao {
             insertPhoneNumbers(phoneNumbersToUpsert)
         }
         if (aliasesToUpsert.isNotEmpty()) {
-            insertAliases(aliasesToUpsert)
+            val validDeviceIds = getAllDevices().map { it.id }.toHashSet()
+            val safeAliases = aliasesToUpsert.filter { it.deviceId in validDeviceIds }
+            if (safeAliases.isNotEmpty()) {
+                insertAliases(safeAliases)
+            }
         }
         for (id in peopleIdsToDelete) {
             deletePersonById(id)
