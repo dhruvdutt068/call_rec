@@ -141,7 +141,7 @@ open class RingtoneController @Inject constructor(
      * Sets the active [currentCallId] and delegates to [startRingtone].
      */
     open fun startRingtone(callId: String?, person: Person?, lead: Lead?) {
-        startRingtone(callId, person, lead, null)
+        startRingtone(callId, person, lead, phoneNumber = null)
     }
 
     /**

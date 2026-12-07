@@ -420,7 +420,6 @@ class CallSessionManager @Inject constructor(
                     } else {
                         DeveloperLogger.info("RINGTONE_DELEGATED_TO_OEM", "Caller $rawNumber is not a CRM lead. Native OEM dialer playing default tone.")
                     }
-                    }
                 }
 
                 // Query Android Contacts for system caller name
