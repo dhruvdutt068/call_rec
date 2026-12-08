@@ -82,15 +82,28 @@ class AuthViewModelTest {
 
         override suspend fun refreshUserProfile(): Result<AuthSessionState.Authenticated?> =
             Result.success(state.value as? AuthSessionState.Authenticated)
+
+        override suspend fun updateSalespersonProfile(
+            fullName: String,
+            phone: String
+        ): Result<AuthSessionState.Authenticated?> {
+            val updated = (state.value as? AuthSessionState.Authenticated)?.copy(fullName = fullName, phone = phone)
+            if (updated != null) state.value = updated
+            return Result.success(updated)
+        }
     }
 
     private class FakeSyncManager : SyncManager {
         var startSyncCalls = 0
         var cancelAllSyncCalls = 0
+        override val isSyncing: kotlinx.coroutines.flow.Flow<Boolean> = MutableStateFlow(false)
+        override val syncProgress: kotlinx.coroutines.flow.Flow<String?> = MutableStateFlow(null)
         override fun startSync() { startSyncCalls++ }
+        override fun stopSync() {}
         override fun schedulePeriodicSync(intervalMinutes: Long) {}
         override fun cancelPeriodicSync() {}
         override fun cancelAllSync() { cancelAllSyncCalls++ }
+        override suspend fun forceResetAndSync() {}
     }
 
     private lateinit var fakeRepo: FakeAuthRepository

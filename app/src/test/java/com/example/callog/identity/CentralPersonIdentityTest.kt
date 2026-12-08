@@ -209,6 +209,18 @@ class CentralPersonIdentityTest {
 
         override suspend fun getPersonById(id: String): PersonEntity? = people.find { it.id == id }
 
+        override fun getPagedSyncedCloudContacts(query: String): androidx.paging.PagingSource<Int, com.example.callog.data.local.dao.CloudContactSummaryRow> {
+            throw UnsupportedOperationException("PagingSource not used in this test")
+        }
+
+        override fun getSyncedPeopleCountFlow(): Flow<Int> = flowOf(people.size)
+
+        override suspend fun getSyncedPeopleCount(): Int = people.size
+
+        override suspend fun insertDevicesIgnore(devices: List<DeviceEntity>) {
+            devices.forEach { d -> if (this.devices.none { it.id == d.id }) this.devices.add(d) }
+        }
+
         private fun buildPersonWithDetails(id: String): PersonWithDetails? {
             val p = people.find { it.id == id } ?: return null
             val phones = phoneNumbers.filter { it.personId == id }
