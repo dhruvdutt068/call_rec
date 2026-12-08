@@ -20,7 +20,7 @@ import java.io.File
 
 /**
  * Verification tests for Firebase static configuration:
- * - Strictly relies on the single `app/google-services.json` and `gs://allset_calllogs_bucket`
+ * - Strictly relies on the single `app/google-services.json` and `gs://allset-244ab.firebasestorage.app`
  * - No dynamic flavor `google-services.json` files exist (`src/dev`, `src/prod`)
  * - No dynamic `FirebaseConfig` or `EnvironmentConfigManager` classes exist
  * - `FirestoreService` has only a `@ApplicationContext Context` constructor and no dynamic app/config methods
@@ -95,9 +95,9 @@ class FirebaseConfigTest {
     }
 
     @Test
-    fun testCentralizedFirebaseAndStorage_matchesAllsetCalllogsBucket() {
-        assertEquals("allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET)
-        assertEquals("gs://allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET_URL)
+    fun testCentralizedFirebaseAndStorage_matchesAllset244ab() {
+        assertEquals("allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET)
+        assertEquals("gs://allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET_URL)
         assertEquals("recordings", SupabaseDefaults.STORAGE_FOLDER_RECORDINGS)
         assertEquals("call-logs", SupabaseDefaults.FIRESTORE_DATABASE_ID)
     }

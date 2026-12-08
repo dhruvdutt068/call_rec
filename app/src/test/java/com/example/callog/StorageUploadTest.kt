@@ -200,8 +200,8 @@ class StorageUploadTest {
 
     @Test
     fun testStorageFolderConstant_usesSingleSourceFromSupabaseDefaults() {
-        assertEquals("allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET)
-        assertEquals("gs://allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET_URL)
+        assertEquals("allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET)
+        assertEquals("gs://allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET_URL)
         assertEquals("recordings", SupabaseDefaults.STORAGE_FOLDER_RECORDINGS)
     }
 

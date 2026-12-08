@@ -42,8 +42,8 @@ class SupabaseConfigTest {
         assertEquals("calls_log", SupabaseDefaults.TABLE_CALLS_LOG)
         assertEquals("lead_communications", SupabaseDefaults.TABLE_LEAD_COMMUNICATIONS)
         assertEquals("resolve_and_attach_contact", SupabaseDefaults.RPC_RESOLVE_AND_ATTACH_CONTACT)
-        assertEquals("allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET)
-        assertEquals("gs://allset_calllogs_bucket", SupabaseDefaults.STORAGE_BUCKET_URL)
+        assertEquals("allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET)
+        assertEquals("gs://allset-244ab.firebasestorage.app", SupabaseDefaults.STORAGE_BUCKET_URL)
     }
 
     @Test

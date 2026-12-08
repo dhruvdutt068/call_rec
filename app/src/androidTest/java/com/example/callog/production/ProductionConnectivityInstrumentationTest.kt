@@ -4,11 +4,8 @@ import android.content.Context
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.callog.core.config.EnvironmentConfigManager
-import com.example.callog.core.config.FirebaseDefaults
 import com.example.callog.core.config.SupabaseDefaults
 import com.example.callog.data.worker.SyncWorker
-import com.example.callog.domain.model.AppEnvironment
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -33,62 +30,21 @@ class ProductionConnectivityInstrumentationTest {
                 SyncWorker.WorkerEntryPoint::class.java
             )
 
-            val environmentConfigManager = EnvironmentConfigManager(context)
             val supabaseService = entryPoint.supabaseService()
             val firestoreService = entryPoint.firestoreService()
-            val presetDao = entryPoint.presetDao()
 
-            // 1. Verify Active Environment in EnvironmentConfigManager
-            val activeEnv = environmentConfigManager.getActiveEnvironment()
+            // 1. Verify Active Environment in BuildConfig
+            val activeEnv = com.example.callog.BuildConfig.FLAVOR
             Log.i(TAG, "[CHECK 1] Active Environment: $activeEnv")
-            assertEquals(AppEnvironment.PRODUCTION, activeEnv)
+            assertEquals("prod", activeEnv)
 
-            // 2. Verify Active Preset from PresetDao directly
-            var activePresetEntity = presetDao.getActivePreset()
-            if (activePresetEntity == null) {
-                presetDao.insertOrUpdate(
-                    com.example.callog.data.local.entity.PresetEntity(
-                        id = "preset_prod_default",
-                        name = "Production",
-                        environment = "PRODUCTION",
-                        description = "Live customer environment with strict security",
-                        supabaseUrl = SupabaseDefaults.PROD_URL,
-                        firebaseProjectId = FirebaseDefaults.PROD_CONFIG.projectId,
-                        firebaseAppId = FirebaseDefaults.PROD_CONFIG.appId,
-                        storageBucket = FirebaseDefaults.PROD_CONFIG.storageBucket,
-                        gcmSenderId = FirebaseDefaults.PROD_CONFIG.gcmSenderId,
-                        databaseUrl = FirebaseDefaults.PROD_CONFIG.databaseUrl,
-                        apiBaseUrl = "https://api.callog.com",
-                        isActive = true
-                    )
-                )
-                activePresetEntity = presetDao.getActivePreset()
-            }
-            assertNotNull("Active preset entity must not be null in Room database", activePresetEntity)
-            Log.i(TAG, "[CHECK 2] Active Preset in DB: Name=${activePresetEntity?.name}, ID=${activePresetEntity?.id}, Env=${activePresetEntity?.environment}, isActive=${activePresetEntity?.isActive}")
-            assertEquals("preset_prod_default", activePresetEntity?.id)
-            assertEquals("PRODUCTION", activePresetEntity?.environment)
-            assertTrue(activePresetEntity?.isActive == true)
-
-            // 3. Verify Preset Configuration URLs and Project IDs
-            Log.i(TAG, "[CHECK 3] Active Preset Configuration:")
-            Log.i(TAG, "  - Supabase URL: ${activePresetEntity?.supabaseUrl}")
-            Log.i(TAG, "  - Firebase Project ID: ${activePresetEntity?.firebaseProjectId}")
-            assertEquals("https://nmhgdhehsfcootlqwumw.supabase.co", activePresetEntity?.supabaseUrl)
-            assertEquals("allset-244ab", activePresetEntity?.firebaseProjectId)
-            assertEquals("allset-244ab.firebasestorage.app", activePresetEntity?.storageBucket)
-
-            // 4. Verify Supabase Defaults
+            // 2. Verify Supabase Defaults
             assertEquals("https://nmhgdhehsfcootlqwumw.supabase.co", SupabaseDefaults.DEFAULT_URL)
-            Log.i(TAG, "[CHECK 4] SupabaseDefaults.DEFAULT_URL correctly points to Production")
+            Log.i(TAG, "[CHECK 2] SupabaseDefaults.DEFAULT_URL correctly points to Production")
 
-            // 5. Test Live Supabase Production Connection
-            Log.i(TAG, "[CHECK 5] Testing live connection to Production Supabase server...")
-            val prodAnonKey = SupabaseDefaults.PROD_ANON_KEY
-            val supabaseResult = supabaseService.testSupabaseConnection(
-                url = SupabaseDefaults.PROD_URL,
-                key = prodAnonKey
-            )
+            // 3. Test Live Supabase Production Connection
+            Log.i(TAG, "[CHECK 3] Testing live connection to Production Supabase server...")
+            val supabaseResult = supabaseService.testSupabaseConnection()
             if (supabaseResult.isFailure) {
                 Log.e(TAG, "Supabase connection failed!", supabaseResult.exceptionOrNull())
             }
@@ -98,10 +54,9 @@ class ProductionConnectivityInstrumentationTest {
             )
             Log.i(TAG, ">>> SUCCESS: Supabase Production Server is CONNECTED and RESPONDING! <<<")
 
-            // 6. Test Live Firebase Production Connection
-            Log.i(TAG, "[CHECK 6] Testing live connection to Production Firebase Firestore & Storage...")
-            val firebaseConfig = FirebaseDefaults.PROD_CONFIG
-            val firebaseResult = firestoreService.testFirebaseConnection(firebaseConfig)
+            // 4. Test Live Firebase Production Connection
+            Log.i(TAG, "[CHECK 4] Testing live connection to Production Firebase Firestore & Storage...")
+            val firebaseResult = firestoreService.testFirebaseConnection()
             if (firebaseResult.isFailure) {
                 Log.e(TAG, "Firebase connection failed!", firebaseResult.exceptionOrNull())
             }

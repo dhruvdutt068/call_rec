@@ -21,23 +21,9 @@ class ServiceConnectivityUnitTest {
     }
 
     @Test
-    fun testNormalizeStorageBucketWithDevBucket() {
-        val rawBucket = "gs://allset_calllogs_bucket"
-        val normalized = FirestoreService.normalizeStorageBucket(rawBucket, "allset-491218")
-        assertEquals("allset_calllogs_bucket", normalized)
-    }
-
-    @Test
-    fun testNormalizeStorageBucketWithProdFirebaseStorageUrl() {
-        val rawUrl = "https://firebasestorage.googleapis.com/v0/b/allset-244ab.firebasestorage.app/o/"
-        val normalized = FirestoreService.normalizeStorageBucket(rawUrl, "allset-244ab")
-        assertEquals("allset-244ab.firebasestorage.app", normalized)
-    }
-
-    @Test
-    fun testNormalizeStorageBucketFallbackToProjectId() {
-        val normalized = FirestoreService.normalizeStorageBucket(null, "allset-491218")
-        assertEquals("allset-491218.firebasestorage.app", normalized)
+    fun testCentralizedStorageBucketConfiguration() {
+        assertEquals("allset-244ab.firebasestorage.app", com.example.callog.core.config.SupabaseDefaults.STORAGE_BUCKET)
+        assertEquals("gs://allset-244ab.firebasestorage.app", com.example.callog.core.config.SupabaseDefaults.STORAGE_BUCKET_URL)
     }
 
     @Test
