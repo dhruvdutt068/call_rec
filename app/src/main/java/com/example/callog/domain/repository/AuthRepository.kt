@@ -27,4 +27,9 @@ interface AuthRepository {
     suspend fun signOut(): Result<Unit>
 
     suspend fun refreshUserProfile(): Result<AuthSessionState.Authenticated?>
+
+    suspend fun updateSalespersonProfile(
+        fullName: String,
+        phone: String
+    ): Result<AuthSessionState.Authenticated?>
 }

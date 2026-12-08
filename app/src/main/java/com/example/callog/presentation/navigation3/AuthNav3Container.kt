@@ -35,10 +35,7 @@ fun AuthNav3Container(
                     onSignIn = { email, password ->
                         authViewModel.signIn(email, password, onSuccess = onAuthSuccess)
                     },
-                    onRegisterClick = {
-                        authViewModel.clearMessages()
-                        backStack.navigate(Nav3Key.Auth.Register)
-                    },
+                    onRegisterClick = null, // Login-only: admins provision rep accounts in Supabase
                     onForgotPasswordClick = {
                         authViewModel.clearMessages()
                         backStack.navigate(Nav3Key.Auth.ForgotPassword)

@@ -178,6 +178,44 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun saveSalespersonProfile(
+        fullName: String,
+        phone: String,
+        onSaved: () -> Unit
+    ) {
+        val cleanName = fullName.trim()
+        val digits = phone.filter { it.isDigit() }
+        if (cleanName.length < 2) {
+            _uiState.update { it.copy(errorMessage = "Enter your full name.", infoMessage = null) }
+            return
+        }
+        if (digits.length < 10) {
+            _uiState.update { it.copy(errorMessage = "Enter a valid 10-digit mobile number.", infoMessage = null) }
+            return
+        }
+        val formattedPhone = if (digits.length == 10) "+91$digits" else "+$digits"
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+            val result = authRepository.updateSalespersonProfile(cleanName, formattedPhone)
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isLoading = false, errorMessage = null, infoMessage = null) }
+                    syncManager.startSync()
+                    onSaved()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = mapReadableAuthError(err)
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     private fun mapReadableAuthError(err: Throwable): String {
         val raw = err.message.orEmpty()
         return when {

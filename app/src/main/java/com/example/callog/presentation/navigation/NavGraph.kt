@@ -138,7 +138,9 @@ fun NavGraph(
         composable(Screen.Onboarding.route) {
             OnboardingScreen(
                 viewModel = callViewModel,
+                authViewModel = authViewModel,
                 onSetupComplete = {
+                    callViewModel.refreshDeviceConfig()
                     callViewModel.loadSimConfigurations()
                     navController.navigate(Screen.Main.route) {
                         popUpTo(Screen.Onboarding.route) { inclusive = true }

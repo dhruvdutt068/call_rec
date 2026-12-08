@@ -132,6 +132,15 @@ fun CrmNav3Container(
         tabRoots = tabRoots
     )
 
+    // Land directly on Lead CRM (CRM Workspace) when entering the main app
+    var hasLandedOnLeadCrm by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!hasLandedOnLeadCrm && callViewModel.pendingNavigationKey.value == null) {
+            hasLandedOnLeadCrm = true
+            multiStack.navigate(Nav3Key.CrmTab.Dashboard)
+        }
+    }
+
     // Deep link auto-routing from InCallActivity or external Intents
     val pendingNavKey by callViewModel.pendingNavigationKey.collectAsState()
     LaunchedEffect(pendingNavKey) {
@@ -340,6 +349,24 @@ fun CrmNav3Container(
                         )
 
                         NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.BusinessCenter, contentDescription = null) },
+                            label = { Text("Leads Master & CRM", fontWeight = FontWeight.SemiBold) },
+                            selected = multiStack.currentKey == Nav3Key.CrmTab.Dashboard,
+                            onClick = {
+                                multiStack.navigate(Nav3Key.CrmTab.Dashboard)
+                                closeDrawer()
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        NavigationDrawerItem(
                             icon = { Icon(Icons.Default.Analytics, contentDescription = null) },
                             label = { Text("Analytics & Reports", fontWeight = FontWeight.Medium) },
                             selected = multiStack.currentKey == Nav3Key.CrmTab.Analytics,
@@ -449,24 +476,31 @@ fun CrmNav3Container(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                CallogBottomNavigation(
-                    selectedTab = multiStack.selectedTab,
-                    onTabSelected = { tab ->
-                        multiStack.selectTab(tab, popToRootIfSelected = true)
-                    },
-                    onAddContact = {
-                        multiStack.selectTab(CrmBottomTab.CONTACTS, popToRootIfSelected = true)
-                    },
-                    onCreateTask = {
-                        multiStack.navigate(Nav3Key.Task.CreateTask())
-                    },
-                    onScheduleMeeting = {
-                        multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting())
-                    },
-                    onLogCall = {
-                        multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = true)
-                    }
-                )
+                val hideBottomBar = multiStack.currentKey is Nav3Key.Contacts.ContactDetails ||
+                    multiStack.currentKey is Nav3Key.Contacts.DeviceContactDetails
+                if (!hideBottomBar) {
+                    CallogBottomNavigation(
+                        selectedTab = multiStack.selectedTab,
+                        onTabSelected = { tab ->
+                            multiStack.selectTab(tab, popToRootIfSelected = true)
+                        },
+                        onAddContact = {
+                            multiStack.selectTab(CrmBottomTab.CONTACTS, popToRootIfSelected = true)
+                        },
+                        onCreateTask = {
+                            multiStack.navigate(Nav3Key.Task.CreateTask())
+                        },
+                        onScheduleMeeting = {
+                            multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting())
+                        },
+                        onLogCall = {
+                            multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = true)
+                        },
+                        onOpenLeadsMaster = {
+                            multiStack.navigate(Nav3Key.CrmTab.Dashboard)
+                        }
+                    )
+                }
             },
             containerColor = MaterialTheme.colorScheme.background
         ) { innerPadding ->
@@ -478,6 +512,35 @@ fun CrmNav3Container(
                 enableBackHandler = false // Outer handler manages multi-tab fallback
             ) { key ->
                 when (key) {
+                    // --- 0. CRM Leads Master Hub (Pipeline, Tasks, Meetings, Overview) ---
+                    is Nav3Key.CrmTab.Dashboard -> {
+                        com.example.callog.presentation.screens.crm.CrmHubScreen(
+                            callViewModel = callViewModel,
+                            analyticsViewModel = analyticsViewModel,
+                            onViewAllLogsClick = {
+                                multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = false)
+                                multiStack.navigate(Nav3Key.CrmTab.CallLogs)
+                            },
+                            onCallClick = onCallClick,
+                            onCreateTaskClick = {
+                                multiStack.navigate(Nav3Key.Task.CreateTask())
+                            },
+                            onTaskClick = { taskId ->
+                                multiStack.navigate(Nav3Key.Task.TaskDetails(taskId = taskId))
+                            },
+                            onScheduleMeetingClick = {
+                                multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting())
+                            },
+                            onMeetingClick = { meetingId ->
+                                multiStack.navigate(Nav3Key.Meeting.MeetingDetails(meetingId = meetingId))
+                            },
+                            onContactClick = { contactId ->
+                                multiStack.navigate(Nav3Key.Contacts.ContactDetails(contactId = contactId))
+                            },
+                            onMenuClick = openDrawer
+                        )
+                    }
+
                     // --- 1. Dialer Screen ---
                     is Nav3Key.CrmTab.Dialer -> {
                         DialerScreen(
@@ -518,7 +581,13 @@ fun CrmNav3Container(
                         ContactDetailsScreen(
                             contactId = key.contactId,
                             viewModel = callViewModel,
-                            onBackClick = { multiStack.pop() }
+                            onBackClick = { multiStack.pop() },
+                            onScheduleMeetingClick = { targetId ->
+                                multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting(initialContactId = targetId))
+                            },
+                            onCreateTaskClick = { targetId ->
+                                multiStack.navigate(Nav3Key.Task.CreateTask(initialContactId = targetId))
+                            }
                         )
                     }
 
@@ -620,7 +689,8 @@ fun CrmNav3Container(
                     is Nav3Key.Task.TaskList -> {
                         TaskListScreen(
                             onCreateTaskClick = { multiStack.navigate(Nav3Key.Task.CreateTask()) },
-                            onTaskClick = { taskId -> multiStack.navigate(Nav3Key.Task.TaskDetails(taskId = taskId)) }
+                            onTaskClick = { taskId -> multiStack.navigate(Nav3Key.Task.TaskDetails(taskId = taskId)) },
+                            viewModel = callViewModel
                         )
                     }
 
@@ -636,7 +706,8 @@ fun CrmNav3Container(
                     is Nav3Key.Task.TaskDetails -> {
                         TaskDetailsScreen(
                             taskId = key.taskId,
-                            onBackClick = { multiStack.pop() }
+                            onBackClick = { multiStack.pop() },
+                            viewModel = callViewModel
                         )
                     }
 
@@ -644,7 +715,8 @@ fun CrmNav3Container(
                     is Nav3Key.Meeting.MeetingList -> {
                         MeetingListScreen(
                             onScheduleMeetingClick = { multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting()) },
-                            onMeetingClick = { meetingId -> multiStack.navigate(Nav3Key.Meeting.MeetingDetails(meetingId = meetingId)) }
+                            onMeetingClick = { meetingId -> multiStack.navigate(Nav3Key.Meeting.MeetingDetails(meetingId = meetingId)) },
+                            viewModel = callViewModel
                         )
                     }
 
@@ -660,7 +732,8 @@ fun CrmNav3Container(
                     is Nav3Key.Meeting.MeetingDetails -> {
                         MeetingDetailsScreen(
                             meetingId = key.meetingId,
-                            onBackClick = { multiStack.pop() }
+                            onBackClick = { multiStack.pop() },
+                            viewModel = callViewModel
                         )
                     }
 

@@ -73,7 +73,7 @@ private fun AuthMessageBanner(
 fun LoginScreen(
     onLoginSuccess: () -> Unit = {},
     onSignIn: ((email: String, password: String) -> Unit)? = null,
-    onRegisterClick: () -> Unit,
+    onRegisterClick: (() -> Unit)? = null,
     onForgotPasswordClick: () -> Unit,
     onOtpRequested: ((String) -> Unit)? = null,
     onDevSkipLogin: (() -> Unit)? = null,
@@ -94,43 +94,66 @@ fun LoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                shape = CallogShapes.pill,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+            ) {
+                Text(
+                    text = "STEP 1 OF 2 • ACCOUNT SIGN-IN",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(Teal300.copy(alpha = 0.15f)),
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = Teal300, modifier = Modifier.size(32.dp))
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "Welcome to AllSet",
-                style = MaterialTheme.typography.headlineMedium,
+                text = "Welcome to AllSet CRM",
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Slate50
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
             )
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Sign in with your CRM account to sync call logs, leads, and recordings",
+                text = "Sign in with your company email & password to access Leads Master, calls, and recordings.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Slate400,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             GlassyCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (!errorMessage.isNullOrBlank()) {
                         AuthMessageBanner(message = errorMessage, isError = true)
@@ -143,9 +166,13 @@ fun LoginScreen(
                         value = email,
                         onValueChange = { email = it },
                         label = { Text("Work Email") },
-                        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = Teal300) },
+                        placeholder = { Text("name@allset.in") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Email, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         enabled = !isLoading,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -154,7 +181,9 @@ fun LoginScreen(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Password") },
-                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = Teal300) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        },
                         trailingIcon = {
                             IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
                                 Icon(
@@ -166,6 +195,7 @@ fun LoginScreen(
                         visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         enabled = !isLoading,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -175,7 +205,7 @@ fun LoginScreen(
                         contentAlignment = Alignment.CenterEnd
                     ) {
                         TextButton(onClick = onForgotPasswordClick, enabled = !isLoading) {
-                            Text("Forgot password?", color = Teal300)
+                            Text("Forgot password?", color = MaterialTheme.colorScheme.primary)
                         }
                     }
 
@@ -188,21 +218,21 @@ fun LoginScreen(
                             }
                         },
                         enabled = !isLoading && email.isNotBlank() && password.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Teal300, contentColor = Slate900)
+                            .height(52.dp)
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
-                                color = Slate900,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text("Signing In...", fontWeight = FontWeight.Bold)
                         } else {
-                            Text("Sign In", fontWeight = FontWeight.Bold)
+                            Text("Sign In", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -214,11 +244,12 @@ fun LoginScreen(
                                 }
                             },
                             enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(48.dp)
                         ) {
-                            Icon(Icons.Default.PhonelinkRing, contentDescription = null, tint = Teal300)
+                            Icon(Icons.Default.PhonelinkRing, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Sign In with OTP")
                         }
@@ -230,9 +261,10 @@ fun LoginScreen(
                             enabled = !isLoading,
                             border = BorderStroke(1.dp, Amber500.copy(alpha = 0.5f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber500),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .height(46.dp)
                         ) {
                             Icon(Icons.Default.DeveloperMode, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
@@ -242,13 +274,23 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Don't have an account?", color = Slate400)
-                TextButton(onClick = onRegisterClick, enabled = !isLoading) {
-                    Text("Register Now", color = Teal300, fontWeight = FontWeight.Bold)
+            if (onRegisterClick != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Don't have an account?", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onRegisterClick, enabled = !isLoading) {
+                        Text("Register Now", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    }
                 }
+            } else {
+                Text(
+                    text = "Authorized AllSet sales reps only. Contact your CRM administrator if you need login credentials.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
             }
         }
     }

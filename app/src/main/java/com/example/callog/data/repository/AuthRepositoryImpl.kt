@@ -1,7 +1,9 @@
 package com.example.callog.data.repository
 
 import android.util.Log
+import androidx.room.withTransaction
 import com.example.callog.core.diagnostics.DeveloperLogger
+import com.example.callog.data.local.database.CallVaultDatabase
 import com.example.callog.data.remote.FirestoreService
 import com.example.callog.data.remote.SupabaseService
 import com.example.callog.domain.model.AuthSessionState
@@ -27,7 +29,8 @@ import javax.inject.Singleton
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
     private val supabaseService: SupabaseService,
-    private val firestoreService: FirestoreService
+    private val firestoreService: FirestoreService,
+    private val database: CallVaultDatabase
 ) : AuthRepository {
 
     private val TAG = "AuthRepositoryImpl"
@@ -162,6 +165,16 @@ class AuthRepositoryImpl @Inject constructor(
             val session = auth.currentSessionOrNull()
                 ?: return@withContext Result.failure(IllegalStateException("Sign-in succeeded but no session was returned."))
 
+            val userId = session.user?.id.orEmpty()
+            val profileResult = if (userId.isNotBlank()) supabaseService.fetchUserProfile(userId) else Result.success(null)
+            if (profileResult.isSuccess && profileResult.getOrNull() == null) {
+                auth.signOut()
+                _authState.value = AuthSessionState.Unauthenticated
+                return@withContext Result.failure(
+                    IllegalStateException("Your CRM account is pending admin activation. Please contact your AllSet administrator.")
+                )
+            }
+
             val authenticatedState = resolveAuthenticatedState(session)
             if (!authenticatedState.isActive) {
                 auth.signOut()
@@ -172,7 +185,9 @@ class AuthRepositoryImpl @Inject constructor(
             }
 
             _authState.value = authenticatedState
-            syncDevicePrefsFromProfile(authenticatedState)
+            // Fresh sign-in: sync local device prefs strictly from this user's profile (clearing stale values from any previous rep)
+            firestoreService.saveDeviceOwnerName(authenticatedState.fullName)
+            firestoreService.saveDevicePhoneNumber(authenticatedState.phone)
             DeveloperLogger.success("AUTH_SIGN_IN", "Signed in to Supabase as ${authenticatedState.email}")
             Result.success(authenticatedState)
         } catch (e: Exception) {
@@ -250,13 +265,38 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun signOut(): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
             supabaseService.getAuth().signOut()
+            clearCachedCrmData()
             _authState.value = AuthSessionState.Unauthenticated
-            DeveloperLogger.info("AUTH_SIGN_OUT", "Signed out of Supabase")
+            DeveloperLogger.info("AUTH_SIGN_OUT", "Signed out of Supabase and cleared cached CRM tables")
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Supabase sign-out failed: ${e.message}", e)
+            clearCachedCrmData()
             _authState.value = AuthSessionState.Unauthenticated
             Result.failure(e)
+        }
+    }
+
+    private suspend fun clearCachedCrmData() {
+        try {
+            // Clear local salesperson identity so the next rep signing in on this device completes onboarding cleanly
+            firestoreService.saveDeviceOwnerName("")
+            firestoreService.saveDevicePhoneNumber("")
+            database.withTransaction {
+                database.leadMasterDao().clearAll()
+                database.leadMasterDao().deleteSyncCursor("LEADS_MASTER")
+                database.leadTaskDao().clearAll()
+                database.leadNoteDao().clearAll()
+                database.leadConsultationDao().clearAll()
+                database.leadRequirementDao().clearAll()
+                database.leadStageDao().clearAll()
+                database.leadStatusDao().clearAll()
+                database.teamMemberDao().clearAll()
+                database.nextActionDao().clearAll()
+                database.leadSourceDao().clearAll()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed clearing cached CRM tables on sign-out: ${e.message}")
         }
     }
 
@@ -270,6 +310,64 @@ class AuthRepositoryImpl @Inject constructor(
             Result.success(state)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    override suspend fun updateSalespersonProfile(
+        fullName: String,
+        phone: String
+    ): Result<AuthSessionState.Authenticated?> = withContext(Dispatchers.IO) {
+        val trimmedName = fullName.trim()
+        val trimmedPhone = phone.trim()
+        if (trimmedName.isBlank() || trimmedPhone.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Name and mobile number are required."))
+        }
+
+        // Always persist locally first so onboarding completes reliably even offline
+        firestoreService.saveDeviceOwnerName(trimmedName)
+        firestoreService.saveDevicePhoneNumber(trimmedPhone)
+
+        return@withContext try {
+            val auth = supabaseService.getAuth()
+            val session = auth.currentSessionOrNull()
+            val userId = session?.user?.id.orEmpty()
+
+            if (userId.isNotBlank()) {
+                // Best-effort sync to Supabase Auth user metadata (persists across devices out of the box)
+                runCatching {
+                    auth.updateUser {
+                        data = buildJsonObject {
+                            put("full_name", trimmedName)
+                            put("phone", trimmedPhone)
+                        }
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Auth metadata profile sync skipped: ${err.message}")
+                }
+
+                // Best-effort sync to public.user_profiles table
+                supabaseService.updateUserProfile(userId, trimmedName, trimmedPhone).onFailure { err ->
+                    Log.w(TAG, "public.user_profiles update skipped (check UPDATE policy): ${err.message}")
+                }
+            }
+
+            val updated = when (val cur = _authState.value) {
+                is AuthSessionState.Authenticated -> cur.copy(fullName = trimmedName, phone = trimmedPhone)
+                else -> null
+            }
+            if (updated != null) {
+                _authState.value = updated
+            }
+            DeveloperLogger.success("SALESPERSON_PROFILE_SAVED", "Saved salesperson profile: $trimmedName ($trimmedPhone)")
+            Result.success(updated)
+        } catch (e: Exception) {
+            Log.w(TAG, "Remote salesperson profile sync failed, kept local prefs: ${e.message}")
+            val updated = (_authState.value as? AuthSessionState.Authenticated)?.copy(
+                fullName = trimmedName,
+                phone = trimmedPhone
+            )
+            if (updated != null) _authState.value = updated
+            Result.success(updated)
         }
     }
 }
