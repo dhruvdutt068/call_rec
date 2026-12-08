@@ -18,11 +18,13 @@ class ClientCrmRepositoryImpl @Inject constructor(
 
     override suspend fun findLeadByPhone(rawPhoneNumber: String): Result<CrmLeadSummary?> = withContext(Dispatchers.IO) {
         if (rawPhoneNumber.isBlank()) return@withContext Result.success(null)
+        val norm = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(rawPhoneNumber)
         val digits = rawPhoneNumber.filter { it.isDigit() }
         val mobileDouble = digits.toDoubleOrNull()
         val last10Double = if (digits.length >= 10) digits.takeLast(10).toDoubleOrNull() else null
 
-        val lead = (last10Double?.let { leadMasterDao.getLeadMasterByMobile(it) })
+        val lead = (if (norm.isNotBlank()) leadMasterDao.getLeadMasterByNormalizedMobile(norm) else null)
+            ?: (last10Double?.let { leadMasterDao.getLeadMasterByMobile(it) })
             ?: (mobileDouble?.let { leadMasterDao.getLeadMasterByMobile(it) })
 
         if (lead != null) {

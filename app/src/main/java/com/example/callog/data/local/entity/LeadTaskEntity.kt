@@ -18,19 +18,36 @@ data class LeadTaskEntity(
     val leadId: Long,
     val taskType: String = "call",
     val title: String = "",
-    val fkAssignee: Long? = null,
+    val fkAssignee: String? = null,
     val dueAt: String,
     val status: String = "pending",
     val outcome: String = "",
-    val source: String = "auto",
+    val source: String = "manual",
     val completedAt: String? = null,
     val completedByName: String = "",
     val completedByRole: String = "",
     val createdAt: String? = null,
-    val updatedAt: String? = null
+    val updatedAt: String? = null,
+    val syncStatus: String = "SYNCED",
+    val isLocalOnly: Boolean = false
 ) {
-    fun toRemote(): SupabaseLeadTask = SupabaseLeadTask(
-        id = id,
+    val isCompleted: Boolean
+        get() = status.equals("completed", ignoreCase = true) || status.equals("done", ignoreCase = true)
+
+    fun toRemoteInsert(): com.example.callog.data.remote.model.SupabaseLeadTaskInsert =
+        com.example.callog.data.remote.model.SupabaseLeadTaskInsert(
+            leadId = leadId,
+            taskType = taskType,
+            title = title,
+            fkAssignee = fkAssignee,
+            dueAt = dueAt,
+            status = status,
+            outcome = outcome,
+            source = source
+        )
+
+    fun toRemote(includeId: Boolean = !isLocalOnly): SupabaseLeadTask = SupabaseLeadTask(
+        id = if (includeId && id > 0) id else null,
         leadId = leadId,
         taskType = taskType,
         title = title,
@@ -61,7 +78,9 @@ data class LeadTaskEntity(
             completedByName = dto.completedByName,
             completedByRole = dto.completedByRole,
             createdAt = dto.createdAt,
-            updatedAt = dto.updatedAt
+            updatedAt = dto.updatedAt,
+            syncStatus = "SYNCED",
+            isLocalOnly = false
         )
     }
 }

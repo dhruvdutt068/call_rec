@@ -341,12 +341,16 @@ class CallSessionManager @Inject constructor(
             } else {
                 val isDeviceHandlingRingtone = contactRingtoneSyncManager?.isContactAlreadyInDevice(rawNumber) ?: false
                 var leadMasterEntity: com.example.callog.data.local.entity.LeadMasterEntity? = null
+                val normNum = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(rawNumber)
                 val digits = rawNumber.filter { it.isDigit() }
                 val mobileDouble = digits.toDoubleOrNull()
                 val last10Double = if (digits.length >= 10) digits.takeLast(10).toDoubleOrNull() else null
                 if (leadMasterDao != null) {
                     try {
-                        if (last10Double != null) {
+                        if (normNum.isNotBlank()) {
+                            leadMasterEntity = leadMasterDao.getLeadMasterByNormalizedMobile(normNum)
+                        }
+                        if (leadMasterEntity == null && last10Double != null) {
                             leadMasterEntity = leadMasterDao.getLeadMasterByMobile(last10Double)
                         }
                         if (leadMasterEntity == null && mobileDouble != null) {

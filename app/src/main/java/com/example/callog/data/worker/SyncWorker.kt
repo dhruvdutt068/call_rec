@@ -55,6 +55,7 @@ class SyncWorker(
         fun contactRingtoneSyncManager(): com.example.callog.data.provider.ContactRingtoneSyncManager
         fun recordingLogDao(): com.example.callog.data.local.dao.RecordingLogDao
         fun authRepository(): com.example.callog.domain.repository.AuthRepository
+        fun leadMasterRepository(): com.example.callog.domain.repository.LeadMasterRepository
     }
 
     override suspend fun doWork(): Result {
@@ -85,6 +86,7 @@ class SyncWorker(
         val contactRingtoneSyncManager = entryPoint.contactRingtoneSyncManager()
         val recordingLogDao = entryPoint.recordingLogDao()
         val authRepository = entryPoint.authRepository()
+        val leadMasterRepository = entryPoint.leadMasterRepository()
 
         var shouldRetry = false
 
@@ -295,6 +297,11 @@ class SyncWorker(
                     if (syncResult.isSuccess) {
                         for (salesCall in pendingSalesCalls) {
                             salesCallDao.updateSyncStatus(salesCall.id, "SYNCED", null)
+                            try {
+                                if (!salesCall.buyerPhone.isNullOrBlank() && !salesCall.createdAt.isNullOrBlank()) {
+                                    leadMasterRepository.recordCallTouchpoint(salesCall.buyerPhone, salesCall.createdAt)
+                                }
+                            } catch (_: Exception) {}
                         }
                         DeveloperLogger.success("SUPABASE_UPLOAD_SUCCESS", "Successfully synced ${pendingSalesCalls.size} rows to Supabase table sales_calls.", durationMs = duration, network = network)
                     } else {
@@ -335,42 +342,12 @@ class SyncWorker(
                 DeveloperLogger.error("SUPABASE_LEAD_UPLOAD_FAILED", "Exception occurred during Supabase lead sync execution", exception = e, network = network)
             }
 
-            // Step 2e: Pull latest Supabase data into local Room DB (leads_master, lead_stages, lead_statuses, sales_calls)
+            // Step 2e: Bidirectional CRM sync (leads_master, lookups, tasks, notes, consultations, requirements) + sales_calls pull
             if (isSupabaseAuthenticated && connectivityService.isConnected()) {
                 try {
-                    // 1. Sync lead stages & statuses
-                    val stagesRes = supabaseService.fetchLeadStages()
-                    if (stagesRes.isSuccess) {
-                        val stages = stagesRes.getOrDefault(emptyList())
-                        if (stages.isNotEmpty()) {
-                            leadStageDao.insertLeadStages(stages.map { com.example.callog.data.local.entity.LeadStageEntity.fromRemote(it) })
-                        }
-                    }
-                    val statusesRes = supabaseService.fetchLeadStatuses()
-                    if (statusesRes.isSuccess) {
-                        val statuses = statusesRes.getOrDefault(emptyList())
-                        if (statuses.isNotEmpty()) {
-                            leadStatusDao.insertLeadStatuses(statuses.map { com.example.callog.data.local.entity.LeadStatusEntity.fromRemote(it) })
-                        }
-                    }
+                    leadMasterRepository.syncAllCrmData(forceFull = false)
 
-                    // 2. Sync leads_master
-                    val leadsRes = supabaseService.fetchLeadsMaster(limit = 200)
-                    if (leadsRes.isSuccess) {
-                        val remoteLeads = leadsRes.getOrDefault(emptyList())
-                        if (remoteLeads.isNotEmpty()) {
-                            val leadEntities = remoteLeads.map { com.example.callog.data.local.entity.LeadMasterEntity.fromRemote(it) }
-                            leadMasterDao.insertLeadsMaster(leadEntities)
-                            DeveloperLogger.success("CRM_PIPELINE_SYNCED", "Synced ${remoteLeads.size} leads_master from Supabase to local Room.", network = network)
-                            try {
-                                contactRingtoneSyncManager.syncAllLeadsToContacts(leadEntities)
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Error syncing contact ringtones: ${e.message}")
-                            }
-                        }
-                    }
-
-                    // 3. Pull recent sales_calls from Supabase
+                    // Pull recent sales_calls from Supabase
                     val salesCallsRes = supabaseService.fetchSalesCalls(limit = 200)
                     if (salesCallsRes.isSuccess) {
                         val remoteSalesCalls = salesCallsRes.getOrDefault(emptyList())

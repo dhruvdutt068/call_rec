@@ -19,10 +19,20 @@ data class LeadNoteEntity(
     val authorName: String,
     val authorRole: String = "rep",
     val createdAt: String? = null,
-    val updatedAt: String? = null
+    val updatedAt: String? = null,
+    val syncStatus: String = "SYNCED",
+    val isLocalOnly: Boolean = false
 ) {
-    fun toRemote(): SupabaseLeadNote = SupabaseLeadNote(
-        id = id,
+    fun toRemoteInsert(): com.example.callog.data.remote.model.SupabaseLeadNoteInsert =
+        com.example.callog.data.remote.model.SupabaseLeadNoteInsert(
+            leadId = leadId,
+            noteText = noteText,
+            authorName = authorName,
+            authorRole = authorRole
+        )
+
+    fun toRemote(includeId: Boolean = !isLocalOnly): SupabaseLeadNote = SupabaseLeadNote(
+        id = if (includeId && id > 0) id else null,
         leadId = leadId,
         noteText = noteText,
         authorName = authorName,
@@ -39,7 +49,9 @@ data class LeadNoteEntity(
             authorName = dto.authorName,
             authorRole = dto.authorRole,
             createdAt = dto.createdAt,
-            updatedAt = dto.updatedAt
+            updatedAt = dto.updatedAt,
+            syncStatus = "SYNCED",
+            isLocalOnly = false
         )
     }
 }

@@ -95,6 +95,29 @@ class SupabaseService @Inject constructor(
         }
     }
 
+    suspend fun updateUserProfile(
+        userId: String,
+        fullName: String,
+        phone: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val patch = kotlinx.serialization.json.buildJsonObject {
+                put("full_name", kotlinx.serialization.json.JsonPrimitive(fullName.trim()))
+                put("phone", kotlinx.serialization.json.JsonPrimitive(phone.trim()))
+                put("updated_at", kotlinx.serialization.json.JsonPrimitive(java.time.Instant.now().toString()))
+            }
+            getClient().from(SupabaseDefaults.TABLE_USER_PROFILES).update(patch) {
+                filter {
+                    eq("user_id", userId)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed updating user_profiles for $userId: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     suspend fun testSupabaseConnection(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             if (!supabaseConfig.isValid()) {
@@ -591,17 +614,89 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadsMaster(stageId: Long? = null, limit: Long = 100): Result<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = withContext(Dispatchers.IO) {
+    suspend fun fetchTeamMembers(): Result<List<com.example.callog.data.remote.model.SupabaseTeamMember>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val profiles = getClient().from(SupabaseDefaults.TABLE_USER_PROFILES)
+                .select {
+                    filter {
+                        eq(Fields.IS_ACTIVE, true)
+                    }
+                    order(column = "full_name", order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                }
+                .decodeList<com.example.callog.domain.model.UserProfileDto>()
+            val members = profiles.map { p ->
+                com.example.callog.data.remote.model.SupabaseTeamMember(
+                    id = p.userId,
+                    name = p.fullName.ifBlank { p.email.ifBlank { p.userId.take(8) } },
+                    role = p.roles.firstOrNull().orEmpty(),
+                    phone = p.phone,
+                    email = p.email,
+                    mobile = p.phone,
+                    isActive = p.isActive,
+                    supabaseUserId = p.userId
+                )
+            }
+            Result.success(members)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching team members from user_profiles", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchNextActions(): Result<List<com.example.callog.data.remote.model.SupabaseNextAction>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val actions = getClient().from(SupabaseDefaults.TABLE_NEXT_ACTIONS)
+                .select {
+                    filter {
+                        eq(Fields.IS_ACTIVE, true)
+                    }
+                    order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabaseNextAction>()
+            Result.success(actions)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching next_actions from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchLeadSources(): Result<List<com.example.callog.data.remote.model.SupabaseLeadSource>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val sources = getClient().from(SupabaseDefaults.TABLE_LEAD_SOURCES)
+                .select {
+                    filter {
+                        eq(Fields.IS_ACTIVE, true)
+                    }
+                    order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabaseLeadSource>()
+            Result.success(sources)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching lead_sources from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchLeadsMaster(
+        stageId: Long? = null,
+        sinceUpdatedAt: String? = null,
+        offset: Long = 0,
+        limit: Long = 200
+    ): Result<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = withContext(Dispatchers.IO) {
         return@withContext try {
             val leads = getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER)
                 .select {
-                    if (stageId != null) {
-                        filter {
+                    filter {
+                        if (stageId != null) {
                             eq(Fields.FK_LEAD_STAGE, stageId)
+                        }
+                        if (!sinceUpdatedAt.isNullOrBlank()) {
+                            gte(Fields.UPDATED_AT, sinceUpdatedAt)
                         }
                     }
                     order(column = Fields.UPDATED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
-                    limit(limit)
+                    order(column = Fields.ID, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    range(offset, offset + limit - 1)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadMaster>()
             Result.success(leads)
@@ -611,42 +706,310 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun updateLeadMasterStage(leadId: Long, newStageId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun fetchAllLeadsMasterPaginated(
+        sinceUpdatedAt: String? = null,
+        pageSize: Long = 500,
+        maxPages: Int = 20
+    ): Result<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val now = formatTimestamp(System.currentTimeMillis())
-            getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER).update(
-                mapOf(
-                    Fields.FK_LEAD_STAGE to newStageId,
-                    Fields.UPDATED_AT to now
+            val all = mutableListOf<com.example.callog.data.remote.model.SupabaseLeadMaster>()
+            var page = 0
+            while (page < maxPages) {
+                val res = fetchLeadsMaster(
+                    sinceUpdatedAt = sinceUpdatedAt,
+                    offset = page * pageSize,
+                    limit = pageSize
                 )
-            ) {
+                if (res.isFailure) {
+                    if (all.isNotEmpty()) return@withContext Result.success(all)
+                    return@withContext res
+                }
+                val batch = res.getOrDefault(emptyList())
+                all.addAll(batch)
+                if (batch.size < pageSize) break
+                page++
+            }
+            Result.success(all)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error paginating leads_master from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createLeadMaster(
+        payload: com.example.callog.data.remote.model.SupabaseLeadMasterInsert
+    ): Result<com.example.callog.data.remote.model.SupabaseLeadMaster> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            // Upsert on unique fk_hash_key when present to guarantee idempotency across retries/races
+            val created = if (!payload.fkHashKey.isNullOrBlank()) {
+                getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER)
+                    .upsert(payload) {
+                        onConflict = Fields.FK_HASH_KEY
+                        select()
+                    }
+                    .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadMaster>()
+            } else {
+                getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER)
+                    .insert(payload) {
+                        select()
+                    }
+                    .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadMaster>()
+            }
+            Result.success(created)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error creating lead in leads_master", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLeadMaster(
+        leadId: Long,
+        patch: com.example.callog.data.remote.model.SupabaseLeadMasterPatch
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER).update(patch) {
                 filter {
                     eq(Fields.ID, leadId)
                 }
             }
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "Error updating lead_stage in leads_master for leadId=$leadId", e)
+            Log.e(TAG, "Error updating leads_master row leadId=$leadId", e)
             Result.failure(e)
         }
     }
 
-    suspend fun createLeadTask(task: com.example.callog.data.remote.model.SupabaseLeadTask): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun updateLeadMasterFields(
+        leadId: Long,
+        fields: kotlinx.serialization.json.JsonObject
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
-            getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS).insert(task)
+            getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER).update(fields) {
+                filter {
+                    eq(Fields.ID, leadId)
+                }
+            }
             Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error patching fields in leads_master for leadId=$leadId", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLeadMasterStage(leadId: Long, newStageId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        val now = formatTimestamp(System.currentTimeMillis())
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put(Fields.FK_LEAD_STAGE, kotlinx.serialization.json.JsonPrimitive(newStageId))
+            put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
+        }
+        updateLeadMasterFields(leadId, payload)
+    }
+
+    suspend fun updateLeadMasterStatus(leadId: Long, newStatusId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        val now = formatTimestamp(System.currentTimeMillis())
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put(Fields.FK_LEAD_STATUS, kotlinx.serialization.json.JsonPrimitive(newStatusId))
+            put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
+        }
+        updateLeadMasterFields(leadId, payload)
+    }
+
+    suspend fun updateLeadMasterTouchpoint(
+        leadId: Long,
+        lastCallAt: String? = null,
+        lastWaAt: String? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val now = formatTimestamp(System.currentTimeMillis())
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
+            if (!lastCallAt.isNullOrBlank()) {
+                put(Fields.LAST_CALL_CONTACTED_AT, kotlinx.serialization.json.JsonPrimitive(lastCallAt))
+            }
+            if (!lastWaAt.isNullOrBlank()) {
+                put(Fields.LAST_WA_CONTACTED_AT, kotlinx.serialization.json.JsonPrimitive(lastWaAt))
+            }
+        }
+        updateLeadMasterFields(leadId, payload)
+    }
+
+    suspend fun createLeadTask(task: com.example.callog.data.remote.model.SupabaseLeadTaskInsert): Result<com.example.callog.data.remote.model.SupabaseLeadTask> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val created = getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS)
+                .insert(task) {
+                    select()
+                }
+                .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadTask>()
+            Result.success(created)
         } catch (e: Exception) {
             Log.e(TAG, "Error creating lead task in Supabase", e)
             Result.failure(e)
         }
     }
 
-    suspend fun createLeadNote(note: com.example.callog.data.remote.model.SupabaseLeadNote): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun updateLeadTask(
+        taskId: Long,
+        status: String,
+        outcome: String,
+        completedAt: String?,
+        completedByName: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
-            getClient().from(SupabaseDefaults.TABLE_LEAD_NOTES).insert(note)
+            val now = formatTimestamp(System.currentTimeMillis())
+            val payload = kotlinx.serialization.json.buildJsonObject {
+                put(Fields.STATUS, kotlinx.serialization.json.JsonPrimitive(status))
+                put(Fields.OUTCOME, kotlinx.serialization.json.JsonPrimitive(outcome))
+                if (completedAt != null) {
+                    put(Fields.COMPLETED_AT, kotlinx.serialization.json.JsonPrimitive(completedAt))
+                } else {
+                    put(Fields.COMPLETED_AT, kotlinx.serialization.json.JsonNull)
+                }
+                put(Fields.COMPLETED_BY_NAME, kotlinx.serialization.json.JsonPrimitive(completedByName))
+                put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
+            }
+            getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS).update(payload) {
+                filter {
+                    eq(Fields.ID, taskId)
+                }
+            }
             Result.success(Unit)
         } catch (e: Exception) {
+            Log.e(TAG, "Error updating lead task $taskId in Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createLeadNote(note: com.example.callog.data.remote.model.SupabaseLeadNoteInsert): Result<com.example.callog.data.remote.model.SupabaseLeadNote> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val created = getClient().from(SupabaseDefaults.TABLE_LEAD_NOTES)
+                .insert(note) {
+                    select()
+                }
+                .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadNote>()
+            Result.success(created)
+        } catch (e: Exception) {
             Log.e(TAG, "Error creating lead note in Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchLeadConsultations(
+        leadId: Long? = null,
+        limit: Long = 200
+    ): Result<List<com.example.callog.data.remote.model.SupabaseLeadConsultation>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val items = getClient().from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
+                .select {
+                    if (leadId != null) {
+                        filter {
+                            eq(Fields.LEAD_ID, leadId)
+                        }
+                    }
+                    order(column = Fields.SCHEDULED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(limit)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabaseLeadConsultation>()
+            Result.success(items)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching lead_consultations from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createLeadConsultation(
+        consultation: com.example.callog.data.remote.model.SupabaseLeadConsultationInsert
+    ): Result<com.example.callog.data.remote.model.SupabaseLeadConsultation> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val created = getClient().from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
+                .insert(consultation) {
+                    select()
+                }
+                .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadConsultation>()
+            Result.success(created)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error creating lead_consultation in Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLeadConsultationOutcome(
+        consultationId: Long,
+        status: String,
+        outcome: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val now = formatTimestamp(System.currentTimeMillis())
+            val payload = kotlinx.serialization.json.buildJsonObject {
+                put(Fields.STATUS, kotlinx.serialization.json.JsonPrimitive(status))
+                put(Fields.OUTCOME, kotlinx.serialization.json.JsonPrimitive(outcome))
+                put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
+            }
+            getClient().from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS).update(payload) {
+                filter {
+                    eq(Fields.ID, consultationId)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating lead_consultation $consultationId in Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchLeadRequirements(
+        leadId: Long? = null,
+        limit: Long = 200
+    ): Result<List<com.example.callog.data.remote.model.SupabaseLeadRequirement>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val items = getClient().from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+                .select {
+                    if (leadId != null) {
+                        filter {
+                            eq(Fields.LEAD_ID, leadId)
+                        }
+                    }
+                    order(column = Fields.UPDATED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(limit)
+                }
+                .decodeList<com.example.callog.data.remote.model.SupabaseLeadRequirement>()
+            Result.success(items)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching lead_requirements from Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createLeadRequirement(
+        requirement: com.example.callog.data.remote.model.SupabaseLeadRequirementInsert
+    ): Result<com.example.callog.data.remote.model.SupabaseLeadRequirement> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val saved = getClient().from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+                .insert(requirement) {
+                    select()
+                }
+                .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadRequirement>()
+            Result.success(saved)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error inserting lead_requirement in Supabase", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLeadRequirement(
+        requirementId: Long,
+        requirement: com.example.callog.data.remote.model.SupabaseLeadRequirementInsert
+    ): Result<com.example.callog.data.remote.model.SupabaseLeadRequirement> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val saved = getClient().from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+                .update(requirement) {
+                    filter {
+                        eq(Fields.ID, requirementId)
+                    }
+                    select()
+                }
+                .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadRequirement>()
+            Result.success(saved)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating lead_requirement $requirementId in Supabase", e)
             Result.failure(e)
         }
     }
@@ -666,7 +1029,7 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadTasks(leadId: Long? = null, limit: Long = 100): Result<List<com.example.callog.data.remote.model.SupabaseLeadTask>> = withContext(Dispatchers.IO) {
+    suspend fun fetchLeadTasks(leadId: Long? = null, limit: Long = 500): Result<List<com.example.callog.data.remote.model.SupabaseLeadTask>> = withContext(Dispatchers.IO) {
         return@withContext try {
             val tasks = getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS)
                 .select {
@@ -675,7 +1038,7 @@ class SupabaseService @Inject constructor(
                             eq(Fields.LEAD_ID, leadId)
                         }
                     }
-                    order(column = Fields.DUE_AT, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+                    order(column = Fields.DUE_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                     limit(limit)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadTask>()

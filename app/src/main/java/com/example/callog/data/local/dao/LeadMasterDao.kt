@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.example.callog.data.local.entity.LeadMasterEntity
+import com.example.callog.data.local.entity.SyncCursorEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -38,11 +39,118 @@ interface LeadMasterDao {
     @Query("SELECT * FROM leads_master WHERE fkLeadStage = :stageId ORDER BY updatedAt DESC")
     suspend fun getLeadsMasterByStage(stageId: Long): List<LeadMasterEntity>
 
+    @Query("SELECT * FROM leads_master WHERE syncStatus != 'SYNCED' ORDER BY updatedAt ASC")
+    suspend fun getPendingLeadsMaster(): List<LeadMasterEntity>
+
     @Query("UPDATE leads_master SET fkLeadStage = :newStageId, updatedAt = :updatedAt, syncStatus = :syncStatus WHERE id = :id")
     suspend fun updateLeadStage(id: Long, newStageId: Long, updatedAt: String, syncStatus: String = "PENDING")
 
+    @Query("UPDATE leads_master SET fkLeadStatus = :newStatusId, updatedAt = :updatedAt, syncStatus = :syncStatus WHERE id = :id")
+    suspend fun updateLeadStatus(id: Long, newStatusId: Long, updatedAt: String, syncStatus: String = "PENDING")
+
+    @Query("UPDATE leads_master SET fkNextAction = :nextActionId, nextActionAt = :nextActionAt, updatedAt = :updatedAt, syncStatus = :syncStatus WHERE id = :id")
+    suspend fun updateLeadNextAction(
+        id: Long,
+        nextActionId: Long?,
+        nextActionAt: String?,
+        updatedAt: String,
+        syncStatus: String = "PENDING"
+    )
+
+    @Query(
+        """
+        UPDATE leads_master
+        SET requirementCaptured = :requirementCaptured,
+            requirementCapturedAt = :requirementCapturedAt,
+            optionsShared = :optionsShared,
+            optionsSharedAt = :optionsSharedAt,
+            visitScheduledAt = :visitScheduledAt,
+            visitStatus = :visitStatus,
+            updatedAt = :updatedAt,
+            syncStatus = :syncStatus
+        WHERE id = :id
+        """
+    )
+    suspend fun updateLeadMilestones(
+        id: Long,
+        requirementCaptured: Boolean?,
+        requirementCapturedAt: String?,
+        optionsShared: Boolean?,
+        optionsSharedAt: String?,
+        visitScheduledAt: String?,
+        visitStatus: Boolean?,
+        updatedAt: String,
+        syncStatus: String = "PENDING"
+    )
+
+    @Query(
+        """
+        UPDATE leads_master
+        SET fkPresalesOwner = :presalesOwnerId,
+            fkSalesOwner = :salesOwnerId,
+            updatedAt = :updatedAt,
+            syncStatus = :syncStatus
+        WHERE id = :id
+        """
+    )
+    suspend fun updateLeadOwners(
+        id: Long,
+        presalesOwnerId: String?,
+        salesOwnerId: String?,
+        updatedAt: String,
+        syncStatus: String = "PENDING"
+    )
+
+    @Query(
+        """
+        UPDATE leads_master
+        SET lastCallContactedAt = COALESCE(:lastCallAt, lastCallContactedAt),
+            lastWaContactedAt = COALESCE(:lastWaAt, lastWaContactedAt),
+            updatedAt = :updatedAt,
+            syncStatus = :syncStatus
+        WHERE id = :id
+        """
+    )
+    suspend fun updateTouchpoints(
+        id: Long,
+        lastCallAt: String?,
+        lastWaAt: String?,
+        updatedAt: String,
+        syncStatus: String = "PENDING"
+    )
+
+    @Query("UPDATE leads_master SET syncStatus = 'SYNCED', isLocalOnly = 0 WHERE id = :id")
+    suspend fun markSynced(id: Long)
+
     @Query("SELECT * FROM leads_master WHERE leadMobile = :mobile LIMIT 1")
     suspend fun getLeadMasterByMobile(mobile: Double): LeadMasterEntity?
+
+    @Query("SELECT * FROM leads_master WHERE normalizedMobile = :normalized AND :normalized != '' ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getLeadMasterByNormalizedMobile(normalized: String): LeadMasterEntity?
+
+    @Query("SELECT * FROM leads_master WHERE normalizedMobile = :normalized AND :normalized != '' ORDER BY updatedAt DESC LIMIT 1")
+    fun getLeadMasterByNormalizedMobileFlow(normalized: String): Flow<LeadMasterEntity?>
+
+    @Query(
+        """
+        SELECT * FROM leads_master
+        WHERE LOWER(COALESCE(leadName, '')) LIKE '%' || LOWER(:escapedQuery) || '%' ESCAPE '\'
+           OR normalizedMobile LIKE '%' || :escapedQuery || '%' ESCAPE '\'
+           OR LOWER(COALESCE(leadSource, '')) LIKE '%' || LOWER(:escapedQuery) || '%' ESCAPE '\'
+        ORDER BY updatedAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchLeadsMaster(escapedQuery: String, limit: Int = 50): List<LeadMasterEntity>
+
+    @Query("DELETE FROM sync_cursors WHERE entityType = :entityType")
+    suspend fun deleteSyncCursor(entityType: String)
+
+    @Query("SELECT * FROM sync_cursors WHERE entityType = :entityType LIMIT 1")
+    suspend fun getSyncCursor(entityType: String): SyncCursorEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncCursor(cursor: SyncCursorEntity)
 
     @Query("DELETE FROM leads_master WHERE id = :id")
     suspend fun deleteLeadMaster(id: Long)

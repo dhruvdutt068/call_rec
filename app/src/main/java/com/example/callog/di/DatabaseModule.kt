@@ -713,6 +713,322 @@ object DatabaseModule {
         }
     }
 
+    private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
+        db.query("PRAGMA table_info(`$table`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIdx >= 0 && cursor.getString(nameIdx).equals(column, ignoreCase = true)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private val MIGRATION_27_28 = object : Migration(27, 28) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // 1. Extend leads_master with normalizedMobile + isLocalOnly (idempotent column checks; never swallow failures)
+            if (!hasColumn(db, "leads_master", "normalizedMobile")) {
+                db.execSQL("ALTER TABLE `leads_master` ADD COLUMN `normalizedMobile` TEXT NOT NULL DEFAULT ''")
+            }
+            if (!hasColumn(db, "leads_master", "isLocalOnly")) {
+                db.execSQL("ALTER TABLE `leads_master` ADD COLUMN `isLocalOnly` INTEGER NOT NULL DEFAULT 0")
+            }
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_leads_master_normalizedMobile` ON `leads_master` (`normalizedMobile`)")
+
+            // Backfill normalizedMobile (last 10 digits of ABS(leadMobile) integer value)
+            db.execSQL(
+                """
+                UPDATE `leads_master`
+                SET `normalizedMobile` = CASE
+                    WHEN `leadMobile` IS NOT NULL AND LENGTH(CAST(ABS(CAST(`leadMobile` AS INTEGER)) AS TEXT)) >= 10
+                        THEN SUBSTR(CAST(ABS(CAST(`leadMobile` AS INTEGER)) AS TEXT), -10)
+                    WHEN `leadMobile` IS NOT NULL
+                        THEN CAST(ABS(CAST(`leadMobile` AS INTEGER)) AS TEXT)
+                    ELSE ''
+                END
+                WHERE `normalizedMobile` = ''
+                """.trimIndent()
+            )
+
+            // 2. Extend lead_tasks and lead_notes with syncStatus + isLocalOnly
+            if (!hasColumn(db, "lead_tasks", "syncStatus")) {
+                db.execSQL("ALTER TABLE `lead_tasks` ADD COLUMN `syncStatus` TEXT NOT NULL DEFAULT 'SYNCED'")
+            }
+            if (!hasColumn(db, "lead_tasks", "isLocalOnly")) {
+                db.execSQL("ALTER TABLE `lead_tasks` ADD COLUMN `isLocalOnly` INTEGER NOT NULL DEFAULT 0")
+            }
+            if (!hasColumn(db, "lead_notes", "syncStatus")) {
+                db.execSQL("ALTER TABLE `lead_notes` ADD COLUMN `syncStatus` TEXT NOT NULL DEFAULT 'SYNCED'")
+            }
+            if (!hasColumn(db, "lead_notes", "isLocalOnly")) {
+                db.execSQL("ALTER TABLE `lead_notes` ADD COLUMN `isLocalOnly` INTEGER NOT NULL DEFAULT 0")
+            }
+
+            // 3. Create lookup tables: team_members, next_actions, lead_sources
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `team_members` (
+                    `id` INTEGER NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `role` TEXT NOT NULL,
+                    `phone` TEXT NOT NULL,
+                    `email` TEXT NOT NULL,
+                    `mobile` TEXT NOT NULL,
+                    `isActive` INTEGER NOT NULL,
+                    `supabaseUserId` TEXT,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `next_actions` (
+                    `id` INTEGER NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `isActive` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `lead_sources` (
+                    `id` INTEGER NOT NULL,
+                    `code` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `channel` TEXT NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `isActive` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+
+            // 4. Create child tables: lead_consultations, lead_requirements
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `lead_consultations` (
+                    `id` INTEGER NOT NULL,
+                    `leadId` INTEGER NOT NULL,
+                    `scheduledAt` TEXT NOT NULL,
+                    `durationMinutes` INTEGER NOT NULL,
+                    `mode` TEXT NOT NULL,
+                    `location` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `outcome` TEXT NOT NULL,
+                    `fkConsultant` INTEGER,
+                    `createdByName` TEXT NOT NULL,
+                    `createdByRole` TEXT NOT NULL,
+                    `createdAt` TEXT,
+                    `updatedAt` TEXT,
+                    `syncStatus` TEXT NOT NULL,
+                    `isLocalOnly` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_consultations_leadId` ON `lead_consultations` (`leadId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_consultations_scheduledAt` ON `lead_consultations` (`scheduledAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_consultations_status` ON `lead_consultations` (`status`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `lead_requirements` (
+                    `id` INTEGER NOT NULL,
+                    `leadId` INTEGER NOT NULL,
+                    `localityText` TEXT NOT NULL,
+                    `bhkText` TEXT NOT NULL,
+                    `budgetMinLakhs` REAL,
+                    `budgetMaxLakhs` REAL,
+                    `possession` TEXT,
+                    `carpetMin` REAL,
+                    `carpetMax` REAL,
+                    `notes` TEXT,
+                    `capturedByName` TEXT NOT NULL,
+                    `capturedByRole` TEXT NOT NULL,
+                    `createdAt` TEXT,
+                    `updatedAt` TEXT,
+                    `syncStatus` TEXT NOT NULL,
+                    `isLocalOnly` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_requirements_leadId` ON `lead_requirements` (`leadId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_requirements_updatedAt` ON `lead_requirements` (`updatedAt`)")
+
+            android.util.Log.i("DatabaseModule", "Successfully applied MIGRATION_27_28: leads_master lookups & child tables created.")
+        }
+    }
+
+    val MIGRATION_28_29 = object : Migration(28, 29) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Live Supabase schema stores user foreign keys as UUID TEXT referencing user_profiles(user_id).
+            // Recreate leads_master, lead_tasks, lead_consultations, and team_members with TEXT user-id columns.
+            db.execSQL("DROP TABLE IF EXISTS `team_members`")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `team_members` (
+                    `id` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `role` TEXT NOT NULL,
+                    `phone` TEXT NOT NULL,
+                    `email` TEXT NOT NULL,
+                    `mobile` TEXT NOT NULL,
+                    `isActive` INTEGER NOT NULL,
+                    `supabaseUserId` TEXT,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `leads_master_v29` (
+                    `id` INTEGER NOT NULL,
+                    `fkHashKey` TEXT,
+                    `leadName` TEXT,
+                    `leadMobile` REAL,
+                    `normalizedMobile` TEXT NOT NULL,
+                    `fkLeadStatus` INTEGER,
+                    `fkLeadStage` INTEGER,
+                    `fkPresalesOwner` TEXT,
+                    `fkSalesOwner` TEXT,
+                    `fkNextAction` INTEGER,
+                    `nextActionAt` TEXT,
+                    `lastWaContactedAt` TEXT,
+                    `lastCallContactedAt` TEXT,
+                    `requirementCaptured` INTEGER,
+                    `requirementCapturedAt` TEXT,
+                    `optionsShared` INTEGER,
+                    `optionsSharedAt` TEXT,
+                    `visitScheduledAt` TEXT,
+                    `visitStatus` INTEGER,
+                    `leadSource` TEXT,
+                    `fkLeadSource` INTEGER,
+                    `fkLeadCommunicationId` INTEGER,
+                    `adId` TEXT,
+                    `createdAt` TEXT,
+                    `updatedAt` TEXT,
+                    `syncStatus` TEXT NOT NULL,
+                    `isLocalOnly` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO `leads_master_v29` (
+                    id, fkHashKey, leadName, leadMobile, normalizedMobile, fkLeadStatus, fkLeadStage,
+                    fkPresalesOwner, fkSalesOwner, fkNextAction, nextActionAt, lastWaContactedAt,
+                    lastCallContactedAt, requirementCaptured, requirementCapturedAt, optionsShared,
+                    optionsSharedAt, visitScheduledAt, visitStatus, leadSource, fkLeadSource,
+                    fkLeadCommunicationId, adId, createdAt, updatedAt, syncStatus, isLocalOnly
+                )
+                SELECT
+                    id, fkHashKey, leadName, leadMobile, normalizedMobile, fkLeadStatus, fkLeadStage,
+                    CAST(fkPresalesOwner AS TEXT), CAST(fkSalesOwner AS TEXT), fkNextAction, nextActionAt,
+                    lastWaContactedAt, lastCallContactedAt, requirementCaptured, requirementCapturedAt,
+                    optionsShared, optionsSharedAt, visitScheduledAt, visitStatus, leadSource, fkLeadSource,
+                    fkLeadCommunicationId, adId, createdAt, updatedAt, syncStatus, isLocalOnly
+                FROM `leads_master`
+                """.trimIndent()
+            )
+            db.execSQL("DROP TABLE `leads_master`")
+            db.execSQL("ALTER TABLE `leads_master_v29` RENAME TO `leads_master`")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_leads_master_fkLeadStage` ON `leads_master` (`fkLeadStage`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_leads_master_fkLeadStatus` ON `leads_master` (`fkLeadStatus`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_leads_master_leadMobile` ON `leads_master` (`leadMobile`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_leads_master_normalizedMobile` ON `leads_master` (`normalizedMobile`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_leads_master_updatedAt` ON `leads_master` (`updatedAt`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `lead_tasks_v29` (
+                    `id` INTEGER NOT NULL,
+                    `leadId` INTEGER NOT NULL,
+                    `taskType` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `fkAssignee` TEXT,
+                    `dueAt` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `outcome` TEXT NOT NULL,
+                    `source` TEXT NOT NULL,
+                    `completedAt` TEXT,
+                    `completedByName` TEXT NOT NULL,
+                    `completedByRole` TEXT NOT NULL,
+                    `createdAt` TEXT,
+                    `updatedAt` TEXT,
+                    `syncStatus` TEXT NOT NULL,
+                    `isLocalOnly` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO `lead_tasks_v29` (
+                    id, leadId, taskType, title, fkAssignee, dueAt, status, outcome, source,
+                    completedAt, completedByName, completedByRole, createdAt, updatedAt, syncStatus, isLocalOnly
+                )
+                SELECT
+                    id, leadId, taskType, title, CAST(fkAssignee AS TEXT), dueAt, status, outcome, source,
+                    completedAt, completedByName, completedByRole, createdAt, updatedAt, syncStatus, isLocalOnly
+                FROM `lead_tasks`
+                """.trimIndent()
+            )
+            db.execSQL("DROP TABLE `lead_tasks`")
+            db.execSQL("ALTER TABLE `lead_tasks_v29` RENAME TO `lead_tasks`")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_tasks_leadId` ON `lead_tasks` (`leadId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_tasks_status` ON `lead_tasks` (`status`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_tasks_dueAt` ON `lead_tasks` (`dueAt`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `lead_consultations_v29` (
+                    `id` INTEGER NOT NULL,
+                    `leadId` INTEGER NOT NULL,
+                    `scheduledAt` TEXT NOT NULL,
+                    `durationMinutes` INTEGER NOT NULL,
+                    `mode` TEXT NOT NULL,
+                    `location` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `outcome` TEXT NOT NULL,
+                    `fkConsultant` TEXT,
+                    `createdByName` TEXT NOT NULL,
+                    `createdByRole` TEXT NOT NULL,
+                    `createdAt` TEXT,
+                    `updatedAt` TEXT,
+                    `syncStatus` TEXT NOT NULL,
+                    `isLocalOnly` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO `lead_consultations_v29` (
+                    id, leadId, scheduledAt, durationMinutes, mode, location, status, outcome,
+                    fkConsultant, createdByName, createdByRole, createdAt, updatedAt, syncStatus, isLocalOnly
+                )
+                SELECT
+                    id, leadId, scheduledAt, durationMinutes, mode, location, status, outcome,
+                    CAST(fkConsultant AS TEXT), createdByName, createdByRole, createdAt, updatedAt, syncStatus, isLocalOnly
+                FROM `lead_consultations`
+                """.trimIndent()
+            )
+            db.execSQL("DROP TABLE `lead_consultations`")
+            db.execSQL("ALTER TABLE `lead_consultations_v29` RENAME TO `lead_consultations`")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_consultations_leadId` ON `lead_consultations` (`leadId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_consultations_scheduledAt` ON `lead_consultations` (`scheduledAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_lead_consultations_status` ON `lead_consultations` (`status`)")
+
+            android.util.Log.i("DatabaseModule", "Successfully applied MIGRATION_28_29: UUID TEXT user foreign keys.")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(
@@ -737,7 +1053,9 @@ object DatabaseModule {
             MIGRATION_23_24,
             MIGRATION_24_25,
             MIGRATION_25_26,
-            MIGRATION_26_27
+            MIGRATION_26_27,
+            MIGRATION_27_28,
+            MIGRATION_28_29
         )
          .fallbackToDestructiveMigration()
          .build()
@@ -817,5 +1135,30 @@ object DatabaseModule {
     @Provides
     fun provideLeadNoteDao(db: CallVaultDatabase): com.example.callog.data.local.dao.LeadNoteDao {
         return db.leadNoteDao()
+    }
+
+    @Provides
+    fun provideTeamMemberDao(db: CallVaultDatabase): com.example.callog.data.local.dao.TeamMemberDao {
+        return db.teamMemberDao()
+    }
+
+    @Provides
+    fun provideNextActionDao(db: CallVaultDatabase): com.example.callog.data.local.dao.NextActionDao {
+        return db.nextActionDao()
+    }
+
+    @Provides
+    fun provideLeadSourceDao(db: CallVaultDatabase): com.example.callog.data.local.dao.LeadSourceDao {
+        return db.leadSourceDao()
+    }
+
+    @Provides
+    fun provideLeadConsultationDao(db: CallVaultDatabase): com.example.callog.data.local.dao.LeadConsultationDao {
+        return db.leadConsultationDao()
+    }
+
+    @Provides
+    fun provideLeadRequirementDao(db: CallVaultDatabase): com.example.callog.data.local.dao.LeadRequirementDao {
+        return db.leadRequirementDao()
     }
 }

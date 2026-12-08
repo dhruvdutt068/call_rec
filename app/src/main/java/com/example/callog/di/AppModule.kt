@@ -32,6 +32,12 @@ abstract class AppModule {
 
     @Binds
     @Singleton
+    abstract fun bindLeadMasterRepository(
+        leadMasterRepositoryImpl: com.example.callog.data.repository.LeadMasterRepositoryImpl
+    ): com.example.callog.domain.repository.LeadMasterRepository
+
+    @Binds
+    @Singleton
     abstract fun bindConversationRepository(
         conversationRepositoryImpl: com.example.callog.data.repository.ConversationRepositoryImpl
     ): com.example.callog.domain.repository.ConversationRepository

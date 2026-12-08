@@ -29,6 +29,15 @@ interface LeadNoteDao {
     @Query("SELECT * FROM lead_notes WHERE id = :id LIMIT 1")
     suspend fun getNoteById(id: Long): LeadNoteEntity?
 
+    @Query("SELECT * FROM lead_notes WHERE syncStatus != 'SYNCED' ORDER BY createdAt ASC")
+    suspend fun getPendingSyncNotes(): List<LeadNoteEntity>
+
+    @Query("UPDATE lead_notes SET leadId = :newLeadId WHERE leadId = :oldLeadId")
+    suspend fun remapLeadId(oldLeadId: Long, newLeadId: Long)
+
+    @Query("UPDATE lead_notes SET syncStatus = 'SYNCED', isLocalOnly = 0 WHERE id = :id")
+    suspend fun markSynced(id: Long)
+
     @Query("DELETE FROM lead_notes WHERE id = :id")
     suspend fun deleteNote(id: Long)
 

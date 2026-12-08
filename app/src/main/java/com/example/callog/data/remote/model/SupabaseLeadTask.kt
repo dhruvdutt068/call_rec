@@ -13,7 +13,7 @@ data class SupabaseLeadTask(
     @SerialName(Fields.LEAD_ID) val leadId: Long,
     @SerialName(Fields.TASK_TYPE) val taskType: String = "call",
     @SerialName(Fields.TITLE) val title: String = "",
-    @SerialName(Fields.FK_ASSIGNEE) val fkAssignee: Long? = null,
+    @SerialName(Fields.FK_ASSIGNEE) val fkAssignee: String? = null,
     @SerialName(Fields.DUE_AT) val dueAt: String,
     @SerialName(Fields.STATUS) val status: String = "pending",
     @SerialName(Fields.OUTCOME) val outcome: String = "",
