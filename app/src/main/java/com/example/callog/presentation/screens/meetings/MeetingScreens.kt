@@ -1,10 +1,12 @@
 package com.example.callog.presentation.screens.meetings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -16,45 +18,35 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.callog.domain.model.LeadConsultationWithLead
 import com.example.callog.presentation.components.ExpressiveEmptyState
+import com.example.callog.presentation.components.ExpressiveSegmentedButtonGroup
+import com.example.callog.presentation.components.ExpressiveSegmentedButtonItem
 import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
-data class CrmMeetingItem(
-    val id: String,
-    val title: String,
-    val date: String,
-    val time: String,
-    val durationMinutes: Int,
-    val locationOrLink: String,
-    val linkedContactName: String? = null,
-    val linkedContactId: String? = null
-)
+private fun formatConsultationIso(iso: String): String {
+    if (iso.isBlank()) return "Unscheduled"
+    return iso.take(16).replace("T", " ")
+}
 
-object CrmMeetingStore {
-    val sampleMeetings = mutableStateListOf(
-        CrmMeetingItem(
-            id = "meet-1",
-            title = "Quarterly Sales Review & Demo",
-            date = "Today",
-            time = "3:30 PM",
-            durationMinutes = 45,
-            locationOrLink = "Google Meet: meet.google.com/xyz-call-crm",
-            linkedContactName = "Alex Smith",
-            linkedContactId = "3"
-        ),
-        CrmMeetingItem(
-            id = "meet-2",
-            title = "Contract Onboarding Session",
-            date = "Tomorrow",
-            time = "11:00 AM",
-            durationMinutes = 30,
-            locationOrLink = "Phone Call: +1 555-0199",
-            linkedContactName = "Emma Watson",
-            linkedContactId = "4"
-        )
-    )
+private fun buildConsultationIso(dateMillis: Long, hour: Int, minute: Int): String {
+    val cal = Calendar.getInstance(TimeZone.getDefault())
+    cal.timeInMillis = dateMillis
+    cal.set(Calendar.HOUR_OF_DAY, hour)
+    cal.set(Calendar.MINUTE, minute)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+    sdf.timeZone = TimeZone.getTimeZone("UTC")
+    return sdf.format(cal.time)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,16 +54,17 @@ object CrmMeetingStore {
 fun MeetingListScreen(
     onScheduleMeetingClick: () -> Unit,
     onMeetingClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewModel: CallViewModel = hiltViewModel()
 ) {
-    val meetings = CrmMeetingStore.sampleMeetings
+    val consultations by viewModel.allLeadConsultations.collectAsState()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = "Meetings & Calls",
+                        text = "Meetings & Consultations",
                         style = CallogTypography.sectionTitle,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -103,10 +96,10 @@ fun MeetingListScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        if (meetings.isEmpty()) {
+        if (consultations.isEmpty()) {
             ExpressiveEmptyState(
-                title = "No Scheduled Meetings",
-                description = "Schedule client calls and demo sessions to sync them directly with your CRM calendar.",
+                title = "No Scheduled Consultations",
+                description = "Schedule client consultations and site meetings to sync them directly with Supabase lead_consultations.",
                 icon = Icons.Default.Event,
                 actionLabel = "Schedule Meeting",
                 onActionClick = onScheduleMeetingClick,
@@ -123,10 +116,10 @@ fun MeetingListScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)
             ) {
-                items(meetings, key = { it.id }) { meeting ->
+                items(consultations, key = { it.consultation.id }) { item ->
                     MeetingCard(
-                        meeting = meeting,
-                        onClick = { onMeetingClick(meeting.id) }
+                        item = item,
+                        onClick = { onMeetingClick(item.consultation.id.toString()) }
                     )
                 }
             }
@@ -136,10 +129,11 @@ fun MeetingListScreen(
 
 @Composable
 private fun MeetingCard(
-    meeting: CrmMeetingItem,
+    item: LeadConsultationWithLead,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val meeting = item.consultation
     GlassyCard(
         modifier = modifier,
         onClick = onClick
@@ -169,7 +163,7 @@ private fun MeetingCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = meeting.title,
+                    text = "${meeting.mode.replaceFirstChar { it.uppercase() }} Consultation • ${meeting.status.uppercase()}",
                     style = CallogTypography.entityName,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -177,16 +171,31 @@ private fun MeetingCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${meeting.date} at ${meeting.time} (${meeting.durationMinutes}m)",
+                    text = "${formatConsultationIso(meeting.scheduledAt)} (${meeting.durationMinutes}m)",
                     style = CallogTypography.denseData,
                     color = MaterialTheme.colorScheme.primary
                 )
-                if (meeting.linkedContactName != null) {
+                if (!item.leadName.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "With ${meeting.linkedContactName}",
+                        text = buildString {
+                            append("Lead: ${item.leadName}")
+                            if (!item.consultantName.isNullOrBlank()) append(" • ${item.consultantName}")
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (meeting.outcome.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Outcome: ${meeting.outcome}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CallogSemanticColors.SyncSuccess,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -209,23 +218,53 @@ fun ScheduleMeetingScreen(
     onMeetingScheduled: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val leadSummaries by viewModel.leadMasterSummaries.collectAsState()
+    val crmLookups by viewModel.crmLookups.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
-    val initialContact = remember(contacts, initialContactId) {
-        contacts.find { it.contactId == initialContactId }
+
+    var selectedLeadId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(initialContactId, leadSummaries) {
+        if (selectedLeadId == null) {
+            val resolved = initialContactId?.let { id ->
+                viewModel.findLeadMasterByPhoneOrId(id)?.id
+                    ?: contacts.find { it.contactId == id }?.phoneNumbers?.firstOrNull()?.let { p ->
+                        viewModel.findLeadMasterByPhoneOrId(p)?.id
+                    }
+            }
+            selectedLeadId = resolved ?: leadSummaries.firstOrNull()?.lead?.id
+        }
     }
 
-    var title by remember { mutableStateOf(if (initialContact != null) "Call with ${initialContact.name}" else "") }
-    var date by remember { mutableStateOf("Tomorrow") }
-    var time by remember { mutableStateOf("4:00 PM") }
+    val defaultCal = remember {
+        Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 11)
+            set(Calendar.MINUTE, 0)
+        }
+    }
+    var selectedDateMillis by remember { mutableStateOf(defaultCal.timeInMillis) }
+    var selectedHour by remember { mutableStateOf(11) }
+    var selectedMinute by remember { mutableStateOf(0) }
     var duration by remember { mutableStateOf("30") }
-    var location by remember { mutableStateOf("Phone Call") }
+    var mode by remember { mutableStateOf("office") }
+    var location by remember { mutableStateOf("") }
+    var selectedConsultantId by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    val displayDate = remember(selectedDateMillis) {
+        SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()).format(Date(selectedDateMillis))
+    }
+    val displayTime = remember(selectedHour, selectedMinute) {
+        String.format(Locale.getDefault(), "%02d:%02d", selectedHour, selectedMinute)
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = "Schedule CRM Meeting",
+                        text = "Schedule Consultation",
                         style = CallogTypography.sectionTitle,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -251,84 +290,106 @@ fun ScheduleMeetingScreen(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            if (initialContact != null) {
-                GlassyCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Meeting Attendee",
-                                style = CallogTypography.statusLabel,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = initialContact.name,
-                                style = CallogTypography.entityName,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+            Text("Linked CRM Lead", style = CallogTypography.sectionTitle, color = MaterialTheme.colorScheme.onSurface)
+            var leadSearchQuery by remember { mutableStateOf("") }
+            var searchedLeads by remember { mutableStateOf<List<com.example.callog.domain.model.LeadMasterSummary>>(emptyList()) }
+            LaunchedEffect(leadSearchQuery) {
+                searchedLeads = if (leadSearchQuery.isBlank()) emptyList() else viewModel.searchLeadsMaster(leadSearchQuery)
+            }
+            val visibleLeads = remember(leadSearchQuery, searchedLeads, leadSummaries, selectedLeadId) {
+                val base = if (leadSearchQuery.isNotBlank()) searchedLeads else leadSummaries.take(25)
+                val selectedItem = selectedLeadId?.let { id -> leadSummaries.find { it.lead.id == id } }
+                if (selectedItem != null && base.none { it.lead.id == selectedItem.lead.id }) {
+                    listOf(selectedItem) + base
+                } else base
+            }
+            if (leadSummaries.isEmpty()) {
+                Text(
+                    text = "No CRM leads found yet. Create or sync a lead first.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else {
+                OutlinedTextField(
+                    value = leadSearchQuery,
+                    onValueChange = { leadSearchQuery = it },
+                    label = { Text("Search lead by name or phone") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CallogShapes.inputShape
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    visibleLeads.forEach { summary ->
+                        FilterChip(
+                            selected = selectedLeadId == summary.lead.id,
+                            onClick = { selectedLeadId = summary.lead.id },
+                            label = { Text(summary.lead.leadName?.ifBlank { null } ?: "Lead #${summary.lead.id}") }
+                        )
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Meeting Title / Agenda") },
-                placeholder = { Text("e.g. Contract Discussion") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = CallogShapes.inputShape,
-                singleLine = true
+            Text("Mode", style = CallogTypography.sectionTitle, color = MaterialTheme.colorScheme.onSurface)
+            val modes = listOf("office", "video", "phone", "site")
+            ExpressiveSegmentedButtonGroup(
+                items = modes.map { ExpressiveSegmentedButtonItem(key = it, label = it.replaceFirstChar { c -> c.uppercase() }) },
+                selectedKey = mode,
+                onItemSelected = { mode = it }
             )
 
+            Text("Date & Time", style = CallogTypography.sectionTitle, color = MaterialTheme.colorScheme.onSurface)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
-                    value = date,
-                    onValueChange = { date = it },
-                    label = { Text("Date") },
-                    modifier = Modifier.weight(1f),
-                    shape = CallogShapes.inputShape,
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = time,
-                    onValueChange = { time = it },
-                    label = { Text("Time") },
-                    modifier = Modifier.weight(1f),
-                    shape = CallogShapes.inputShape,
-                    singleLine = true
+                OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(displayDate)
+                }
+                OutlinedButton(onClick = { showTimePicker = true }, modifier = Modifier.weight(0.7f)) {
+                    Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(displayTime)
+                }
+            }
+
+            val parsedDuration = duration.toIntOrNull()
+            val durationError = if (parsedDuration == null || parsedDuration !in 5..480) {
+                "Duration must be between 5 and 480 minutes."
+            } else null
+
+            val scheduledMillis = remember(selectedDateMillis, selectedHour, selectedMinute) {
+                Calendar.getInstance().apply {
+                    timeInMillis = selectedDateMillis
+                    set(Calendar.HOUR_OF_DAY, selectedHour)
+                    set(Calendar.MINUTE, selectedMinute)
+                    set(Calendar.SECOND, 0)
+                }.timeInMillis
+            }
+            val isInPast = scheduledMillis < System.currentTimeMillis() - 60_000L
+            if (isInPast) {
+                Text(
+                    text = "Warning: Selected time is in the past.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
                 )
             }
 
             OutlinedTextField(
                 value = duration,
-                onValueChange = { duration = it },
-                label = { Text("Duration (minutes)") },
+                onValueChange = { duration = it.filter { ch -> ch.isDigit() }.take(3) },
+                label = { Text("Duration (5–480 minutes)") },
+                isError = durationError != null,
+                supportingText = durationError?.let { { Text(it) } },
                 modifier = Modifier.fillMaxWidth(),
                 shape = CallogShapes.inputShape,
                 singleLine = true
@@ -337,52 +398,97 @@ fun ScheduleMeetingScreen(
             OutlinedTextField(
                 value = location,
                 onValueChange = { location = it },
-                label = { Text("Location or Link") },
+                label = { Text("Location or Meeting Link") },
+                placeholder = { Text("e.g., Office / Google Meet URL / Project Site") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = CallogShapes.inputShape,
                 singleLine = true
             )
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (crmLookups.teamMembers.isNotEmpty()) {
+                Text("Consultant", style = CallogTypography.sectionTitle, color = MaterialTheme.colorScheme.onSurface)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    crmLookups.teamMembers.forEach { member ->
+                        FilterChip(
+                            selected = selectedConsultantId == member.id,
+                            onClick = { selectedConsultantId = if (selectedConsultantId == member.id) null else member.id },
+                            label = { Text(member.name) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Button(
                 onClick = {
-                    if (title.isNotBlank()) {
-                        CrmMeetingStore.sampleMeetings.add(
-                            0,
-                            CrmMeetingItem(
-                                id = "meet-${System.currentTimeMillis()}",
-                                title = title.trim(),
-                                date = date.trim(),
-                                time = time.trim(),
-                                durationMinutes = duration.toIntOrNull() ?: 30,
-                                locationOrLink = location.trim(),
-                                linkedContactName = initialContact?.name,
-                                linkedContactId = initialContact?.contactId
-                            )
-                        )
-                        onMeetingScheduled()
-                    }
+                    val targetLeadId = selectedLeadId ?: return@Button
+                    val scheduledIso = buildConsultationIso(selectedDateMillis, selectedHour, selectedMinute)
+                    viewModel.scheduleCrmConsultation(
+                        leadId = targetLeadId,
+                        scheduledAtIso = scheduledIso,
+                        durationMinutes = duration.toIntOrNull() ?: 30,
+                        mode = mode,
+                        location = location.trim(),
+                        consultantId = selectedConsultantId,
+                        onDone = onMeetingScheduled
+                    )
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                enabled = title.isNotBlank(),
+                enabled = selectedLeadId != null && durationError == null,
                 shape = CallogShapes.buttonShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 )
             ) {
-                Icon(
-                    imageVector = Icons.Default.EventAvailable,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
+                Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Schedule Meeting", style = CallogTypography.sectionTitle)
+                Text("Schedule Consultation", style = CallogTypography.sectionTitle)
             }
         }
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { selectedDateMillis = it }
+                    showDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val timePickerState = rememberTimePickerState(initialHour = selectedHour, initialMinute = selectedMinute)
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Select Time") },
+            text = { TimePicker(state = timePickerState) },
+            confirmButton = {
+                TextButton(onClick = {
+                    selectedHour = timePickerState.hour
+                    selectedMinute = timePickerState.minute
+                    showTimePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -391,16 +497,22 @@ fun ScheduleMeetingScreen(
 fun MeetingDetailsScreen(
     meetingId: String,
     onBackClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewModel: CallViewModel = hiltViewModel()
 ) {
-    val meeting = CrmMeetingStore.sampleMeetings.find { it.id == meetingId }
+    val consultations by viewModel.allLeadConsultations.collectAsState()
+    val numericId = meetingId.toLongOrNull()
+    val item = remember(consultations, numericId) { consultations.find { it.consultation.id == numericId } }
+
+    var statusChoice by remember(item?.consultation?.id) { mutableStateOf(item?.consultation?.status ?: "scheduled") }
+    var outcomeInput by remember(item?.consultation?.id) { mutableStateOf(item?.consultation?.outcome ?: "") }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = "Meeting Details",
+                        text = "Consultation Details",
                         style = CallogTypography.sectionTitle,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -422,7 +534,7 @@ fun MeetingDetailsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        if (meeting == null) {
+        if (item == null) {
             Box(
                 modifier = modifier
                     .fillMaxSize()
@@ -430,12 +542,13 @@ fun MeetingDetailsScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Meeting not found",
+                    text = "Consultation not found",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
+            val meeting = item.consultation
             Column(
                 modifier = modifier
                     .fillMaxSize()
@@ -451,79 +564,81 @@ fun MeetingDetailsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = meeting.title,
+                            text = "${meeting.mode.replaceFirstChar { it.uppercase() }} Consultation",
                             style = CallogTypography.heroTitle,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${meeting.date} at ${meeting.time}",
+                            text = "${formatConsultationIso(meeting.scheduledAt)} (${meeting.durationMinutes} min)",
                             style = CallogTypography.denseData,
                             color = MaterialTheme.colorScheme.primary
                         )
 
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Duration",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${meeting.durationMinutes} minutes",
-                                style = CallogTypography.denseData,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Channel",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = meeting.locationOrLink,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        if (meeting.linkedContactName != null) {
+                        if (meeting.location.isNotBlank()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "Client",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = meeting.linkedContactName,
-                                    style = CallogTypography.entityName,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
+                                Text("Location / Link", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(meeting.location, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+
+                        if (!item.leadName.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Lead", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.leadName, style = CallogTypography.entityName, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+
+                        if (!item.consultantName.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Consultant", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.consultantName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
                 }
 
+                Text("Status", style = CallogTypography.sectionTitle, color = MaterialTheme.colorScheme.onSurface)
+                val statuses = listOf("scheduled", "completed", "cancelled", "no_show")
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    statuses.forEach { st ->
+                        FilterChip(
+                            selected = statusChoice == st,
+                            onClick = { statusChoice = st },
+                            label = { Text(st.replace("_", " ").replaceFirstChar { it.uppercase() }) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = outcomeInput,
+                    onValueChange = { outcomeInput = it },
+                    label = { Text("Consultation Outcome / Feedback") },
+                    placeholder = { Text("Record client feedback, shortlisted units, or next step...") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3
+                )
+
                 Spacer(modifier = Modifier.weight(1f))
 
                 Button(
-                    onClick = onBackClick,
+                    onClick = {
+                        viewModel.updateCrmConsultationOutcome(meeting.id, statusChoice, outcomeInput.trim())
+                        onBackClick()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -533,10 +648,9 @@ fun MeetingDetailsScreen(
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
-                    Text("Close", style = CallogTypography.sectionTitle)
+                    Text("Save Outcome", style = CallogTypography.sectionTitle)
                 }
             }
         }
     }
 }
-

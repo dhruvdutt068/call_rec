@@ -1,13 +1,14 @@
 package com.example.callog.presentation.screens.tasks
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -16,12 +17,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.callog.domain.model.LeadTaskWithLead
 import com.example.callog.presentation.components.ExpressiveEmptyState
 import com.example.callog.presentation.components.ExpressiveSegmentedButtonGroup
 import com.example.callog.presentation.components.ExpressiveSegmentedButtonItem
@@ -29,52 +31,27 @@ import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.components.PriorityPill
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
-data class CrmTaskItem(
-    val id: String,
-    val title: String,
-    val description: String,
-    val priority: String, // "High", "Medium", "Low"
-    val isCompleted: Boolean,
-    val dueDate: String,
-    val linkedContactName: String? = null,
-    val linkedContactId: String? = null
-)
+private fun formatTaskDateDisplay(iso: String): String {
+    if (iso.isBlank()) return "No due date"
+    return iso.take(16).replace("T", " ")
+}
 
-// Sample in-memory state store for task demonstration (decoupled from nav)
-object CrmTaskStore {
-    val sampleTasks = mutableStateListOf(
-        CrmTaskItem(
-            id = "task-1",
-            title = "Follow up with client regarding proposal",
-            description = "Discuss discount tier and finalize annual billing terms.",
-            priority = "High",
-            isCompleted = false,
-            dueDate = "Tomorrow, 2:00 PM",
-            linkedContactName = "John Doe",
-            linkedContactId = "1"
-        ),
-        CrmTaskItem(
-            id = "task-2",
-            title = "Send recording transcript",
-            description = "Email audio transcript from discovery call.",
-            priority = "Medium",
-            isCompleted = false,
-            dueDate = "Friday, 5:00 PM",
-            linkedContactName = "Sarah Connor",
-            linkedContactId = "2"
-        ),
-        CrmTaskItem(
-            id = "task-3",
-            title = "Review Q3 sales call logs",
-            description = "Audit missed calls and update CRM tags.",
-            priority = "Low",
-            isCompleted = true,
-            dueDate = "Yesterday",
-            linkedContactName = null,
-            linkedContactId = null
-        )
-    )
+private fun buildIsoFromDateAndTime(dateMillis: Long, hour: Int, minute: Int): String {
+    val cal = Calendar.getInstance(TimeZone.getDefault())
+    cal.timeInMillis = dateMillis
+    cal.set(Calendar.HOUR_OF_DAY, hour)
+    cal.set(Calendar.MINUTE, minute)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+    sdf.timeZone = TimeZone.getTimeZone("UTC")
+    return sdf.format(cal.time)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,21 +59,22 @@ object CrmTaskStore {
 fun TaskListScreen(
     onCreateTaskClick: () -> Unit,
     onTaskClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewModel: CallViewModel = hiltViewModel()
 ) {
-    val tasks = CrmTaskStore.sampleTasks
+    val tasks by viewModel.allLeadTasks.collectAsState()
     var selectedFilter by remember { mutableStateOf("All") }
 
     val filteredTasks = remember(tasks, selectedFilter) {
         when (selectedFilter) {
-            "Pending" -> tasks.filter { !it.isCompleted }
-            "Completed" -> tasks.filter { it.isCompleted }
+            "Pending" -> tasks.filter { !it.task.isCompleted }
+            "Completed" -> tasks.filter { it.task.isCompleted }
             else -> tasks
         }
     }
 
-    val pendingCount = remember(tasks) { tasks.count { !it.isCompleted } }
-    val completedCount = remember(tasks) { tasks.count { it.isCompleted } }
+    val pendingCount = remember(tasks) { tasks.count { !it.task.isCompleted } }
+    val completedCount = remember(tasks) { tasks.count { it.task.isCompleted } }
 
     Scaffold(
         topBar = {
@@ -146,7 +124,6 @@ fun TaskListScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Expressive Segmented Button Group
             val filterItems = listOf(
                 ExpressiveSegmentedButtonItem(key = "All", label = "All", count = tasks.size),
                 ExpressiveSegmentedButtonItem(key = "Pending", label = "Pending", count = pendingCount),
@@ -167,8 +144,8 @@ fun TaskListScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     ExpressiveEmptyState(
-                        title = if (selectedFilter == "Completed") "No Completed Tasks" else "No Tasks",
-                        description = if (selectedFilter == "Completed") "Completed tasks will be recorded here." else "You are all caught up! Create a new task to stay organized.",
+                        title = if (selectedFilter == "Completed") "No Completed Tasks" else "No CRM Tasks",
+                        description = if (selectedFilter == "Completed") "Completed lead tasks will appear here." else "Create a task linked to any lead to sync it with Supabase.",
                         icon = Icons.Outlined.CheckCircle,
                         actionLabel = if (selectedFilter != "Completed") "Create Task" else null,
                         onActionClick = onCreateTaskClick
@@ -182,16 +159,17 @@ fun TaskListScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 80.dp)
                 ) {
-                    items(filteredTasks, key = { it.id }) { task ->
+                    items(filteredTasks, key = { it.task.id }) { item ->
                         TaskCard(
-                            task = task,
+                            item = item,
                             onToggleComplete = {
-                                val idx = CrmTaskStore.sampleTasks.indexOfFirst { it.id == task.id }
-                                if (idx != -1) {
-                                    CrmTaskStore.sampleTasks[idx] = task.copy(isCompleted = !task.isCompleted)
-                                }
+                                viewModel.toggleCrmTask(
+                                    taskId = item.task.id,
+                                    completed = !item.task.isCompleted,
+                                    outcome = item.task.outcome
+                                )
                             },
-                            onClick = { onTaskClick(task.id) }
+                            onClick = { onTaskClick(item.task.id.toString()) }
                         )
                     }
                 }
@@ -202,11 +180,12 @@ fun TaskListScreen(
 
 @Composable
 private fun TaskCard(
-    task: CrmTaskItem,
+    item: LeadTaskWithLead,
     onToggleComplete: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val task = item.task
     val checkInteraction = remember { MutableInteractionSource() }
     val checkPressed by checkInteraction.collectIsPressedAsState()
     val checkScale by animateFloatAsState(
@@ -243,7 +222,7 @@ private fun TaskCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = task.title,
+                    text = task.title.ifBlank { task.taskType.replaceFirstChar { it.uppercase() } },
                     style = CallogTypography.entityName,
                     color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
@@ -255,11 +234,24 @@ private fun TaskCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PriorityPill(priority = task.priority)
+                    PriorityPill(priority = task.taskType.uppercase())
                     Text(
-                        text = "Due: ${task.dueDate}",
+                        text = formatTaskDateDisplay(task.dueAt),
                         style = CallogTypography.denseData,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!item.leadName.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = buildString {
+                            append(item.leadName)
+                            if (!item.assigneeName.isNullOrBlank()) append(" • ${item.assigneeName}")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -282,15 +274,46 @@ fun CreateTaskScreen(
     onTaskCreated: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val leadSummaries by viewModel.leadMasterSummaries.collectAsState()
+    val crmLookups by viewModel.crmLookups.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
-    val initialContact = remember(contacts, initialContactId) {
-        contacts.find { it.contactId == initialContactId }
+
+    var selectedLeadId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(initialContactId, leadSummaries) {
+        if (selectedLeadId == null) {
+            val resolved = initialContactId?.let { id ->
+                viewModel.findLeadMasterByPhoneOrId(id)?.id
+                    ?: contacts.find { it.contactId == id }?.phoneNumbers?.firstOrNull()?.let { p ->
+                        viewModel.findLeadMasterByPhoneOrId(p)?.id
+                    }
+            }
+            selectedLeadId = resolved ?: leadSummaries.firstOrNull()?.lead?.id
+        }
     }
 
     var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var priority by remember { mutableStateOf("High") }
-    var dueDate by remember { mutableStateOf("Tomorrow, 10:00 AM") }
+    var taskType by remember { mutableStateOf("call") }
+    var selectedAssigneeId by remember { mutableStateOf<String?>(null) }
+
+    val defaultCal = remember {
+        Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 10)
+            set(Calendar.MINUTE, 0)
+        }
+    }
+    var selectedDateMillis by remember { mutableStateOf(defaultCal.timeInMillis) }
+    var selectedHour by remember { mutableStateOf(10) }
+    var selectedMinute by remember { mutableStateOf(0) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    val displayDate = remember(selectedDateMillis) {
+        SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()).format(Date(selectedDateMillis))
+    }
+    val displayTime = remember(selectedHour, selectedMinute) {
+        String.format(Locale.getDefault(), "%02d:%02d", selectedHour, selectedMinute)
+    }
 
     Scaffold(
         topBar = {
@@ -326,44 +349,55 @@ fun CreateTaskScreen(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            if (initialContact != null) {
-                GlassyCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = CallogShapes.avatar,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+            Text(
+                text = "Linked CRM Lead",
+                style = CallogTypography.sectionTitle,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            var leadSearchQuery by remember { mutableStateOf("") }
+            var searchedLeads by remember { mutableStateOf<List<com.example.callog.domain.model.LeadMasterSummary>>(emptyList()) }
+            LaunchedEffect(leadSearchQuery) {
+                searchedLeads = if (leadSearchQuery.isBlank()) emptyList() else viewModel.searchLeadsMaster(leadSearchQuery)
+            }
+            val visibleLeads = remember(leadSearchQuery, searchedLeads, leadSummaries, selectedLeadId) {
+                val base = if (leadSearchQuery.isNotBlank()) searchedLeads else leadSummaries.take(25)
+                val selectedItem = selectedLeadId?.let { id -> leadSummaries.find { it.lead.id == id } }
+                if (selectedItem != null && base.none { it.lead.id == selectedItem.lead.id }) {
+                    listOf(selectedItem) + base
+                } else base
+            }
+            if (leadSummaries.isEmpty()) {
+                Text(
+                    text = "No leads available yet. Create or sync a lead in CRM Pipeline first.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else {
+                OutlinedTextField(
+                    value = leadSearchQuery,
+                    onValueChange = { leadSearchQuery = it },
+                    label = { Text("Search lead by name or phone") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CallogShapes.card
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    visibleLeads.forEach { summary ->
+                        FilterChip(
+                            selected = selectedLeadId == summary.lead.id,
+                            onClick = { selectedLeadId = summary.lead.id },
+                            label = {
+                                Text(summary.lead.leadName?.ifBlank { null } ?: "Lead #${summary.lead.id}")
                             }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Linked Contact",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = initialContact.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -372,74 +406,134 @@ fun CreateTaskScreen(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Task Title") },
-                placeholder = { Text("e.g., Call back about contract terms") },
+                placeholder = { Text("e.g., Follow up on property shortlist") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = CallogShapes.card,
                 singleLine = true
-            )
-
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("Description") },
-                placeholder = { Text("Add notes and details...") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = CallogShapes.card,
-                minLines = 3
             )
 
             Text(
-                text = "Priority Level",
+                text = "Task Type",
                 style = CallogTypography.sectionTitle,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            val priorityOptions = listOf("High", "Medium", "Low")
-            val priorityItems = priorityOptions.map { ExpressiveSegmentedButtonItem(key = it, label = it) }
+            val taskTypes = listOf("call", "whatsapp", "visit", "followup")
             ExpressiveSegmentedButtonGroup(
-                items = priorityItems,
-                selectedKey = priority,
-                onItemSelected = { priority = it }
+                items = taskTypes.map { ExpressiveSegmentedButtonItem(key = it, label = it.replaceFirstChar { c -> c.uppercase() }) },
+                selectedKey = taskType,
+                onItemSelected = { taskType = it }
             )
 
-            OutlinedTextField(
-                value = dueDate,
-                onValueChange = { dueDate = it },
-                label = { Text("Due Date & Time") },
+            Text(
+                text = "Due Date & Time",
+                style = CallogTypography.sectionTitle,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = CallogShapes.card,
-                singleLine = true
-            )
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(displayDate)
+                }
+                OutlinedButton(
+                    onClick = { showTimePicker = true },
+                    modifier = Modifier.weight(0.7f)
+                ) {
+                    Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(displayTime)
+                }
+            }
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (crmLookups.teamMembers.isNotEmpty()) {
+                Text(
+                    text = "Assignee",
+                    style = CallogTypography.sectionTitle,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    crmLookups.teamMembers.forEach { member ->
+                        FilterChip(
+                            selected = selectedAssigneeId == member.id,
+                            onClick = { selectedAssigneeId = if (selectedAssigneeId == member.id) null else member.id },
+                            label = { Text(member.name) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Button(
                 onClick = {
+                    val targetLeadId = selectedLeadId ?: return@Button
                     if (title.isNotBlank()) {
-                        CrmTaskStore.sampleTasks.add(
-                            0,
-                            CrmTaskItem(
-                                id = "task-${System.currentTimeMillis()}",
-                                title = title.trim(),
-                                description = description.trim(),
-                                priority = priority,
-                                isCompleted = false,
-                                dueDate = dueDate,
-                                linkedContactName = initialContact?.name,
-                                linkedContactId = initialContact?.contactId
-                            )
+                        val dueIso = buildIsoFromDateAndTime(selectedDateMillis, selectedHour, selectedMinute)
+                        viewModel.createCrmTask(
+                            leadId = targetLeadId,
+                            title = title.trim(),
+                            taskType = taskType,
+                            dueAtIso = dueIso,
+                            assigneeId = selectedAssigneeId,
+                            onDone = onTaskCreated
                         )
-                        onTaskCreated()
                     }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                enabled = title.isNotBlank(),
+                enabled = title.isNotBlank() && selectedLeadId != null,
                 shape = CallogShapes.interactive
             ) {
                 Text("Save Task", fontWeight = FontWeight.Bold)
             }
         }
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { selectedDateMillis = it }
+                    showDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val timePickerState = rememberTimePickerState(initialHour = selectedHour, initialMinute = selectedMinute)
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Select Time") },
+            text = { TimePicker(state = timePickerState) },
+            confirmButton = {
+                TextButton(onClick = {
+                    selectedHour = timePickerState.hour
+                    selectedMinute = timePickerState.minute
+                    showTimePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -448,9 +542,13 @@ fun CreateTaskScreen(
 fun TaskDetailsScreen(
     taskId: String,
     onBackClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewModel: CallViewModel = hiltViewModel()
 ) {
-    val task = CrmTaskStore.sampleTasks.find { it.id == taskId }
+    val allTasks by viewModel.allLeadTasks.collectAsState()
+    val numericId = taskId.toLongOrNull()
+    val item = remember(allTasks, numericId) { allTasks.find { it.task.id == numericId } }
+    var outcomeInput by remember(item?.task?.id) { mutableStateOf(item?.task?.outcome ?: "") }
 
     Scaffold(
         topBar = {
@@ -482,7 +580,7 @@ fun TaskDetailsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        if (task == null) {
+        if (item == null) {
             Box(
                 modifier = modifier
                     .fillMaxSize()
@@ -491,13 +589,14 @@ fun TaskDetailsScreen(
             ) {
                 ExpressiveEmptyState(
                     title = "Task Not Found",
-                    description = "This task may have been removed or does not exist.",
+                    description = "This task may have been removed or not synced yet.",
                     icon = Icons.Outlined.CheckCircle,
                     actionLabel = "Go Back",
                     onActionClick = onBackClick
                 )
             }
         } else {
+            val task = item.task
             Column(
                 modifier = modifier
                     .fillMaxSize()
@@ -510,81 +609,67 @@ fun TaskDetailsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = task.title,
+                            text = task.title.ifBlank { task.taskType.replaceFirstChar { it.uppercase() } },
                             style = CallogTypography.heroTitle,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = task.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Priority",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            PriorityPill(priority = task.priority)
+                            Text("Type", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            PriorityPill(priority = task.taskType.uppercase())
                         }
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Due Date",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = task.dueDate,
-                                style = CallogTypography.denseData,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Text("Due", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(formatTaskDateDisplay(task.dueAt), style = CallogTypography.denseData, color = MaterialTheme.colorScheme.onSurface)
                         }
-
-                        if (task.linkedContactName != null) {
+                        if (!item.leadName.isNullOrBlank()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "Linked Contact",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = task.linkedContactName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Text("Lead", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.leadName, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        if (!item.assigneeName.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Assignee", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.assigneeName, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
                 }
 
+                OutlinedTextField(
+                    value = outcomeInput,
+                    onValueChange = { outcomeInput = it },
+                    label = { Text("Outcome / Completion Notes") },
+                    placeholder = { Text("Record call result or next step...") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3
+                )
+
                 Spacer(modifier = Modifier.weight(1f))
 
                 Button(
                     onClick = {
-                        val idx = CrmTaskStore.sampleTasks.indexOfFirst { it.id == task.id }
-                        if (idx != -1) {
-                            CrmTaskStore.sampleTasks[idx] = task.copy(isCompleted = !task.isCompleted)
-                        }
+                        viewModel.toggleCrmTask(
+                            taskId = task.id,
+                            completed = !task.isCompleted,
+                            outcome = outcomeInput.trim()
+                        )
                         onBackClick()
                     },
                     modifier = Modifier
@@ -601,7 +686,7 @@ fun TaskDetailsScreen(
                     }
                 ) {
                     Text(
-                        text = if (task.isCompleted) "Mark as Incomplete" else "Mark as Completed",
+                        text = if (task.isCompleted) "Reopen Task" else "Complete Task & Save Outcome",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -609,4 +694,3 @@ fun TaskDetailsScreen(
         }
     }
 }
-

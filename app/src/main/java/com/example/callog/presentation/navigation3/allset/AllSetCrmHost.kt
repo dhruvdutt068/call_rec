@@ -227,7 +227,8 @@ fun AllSetCrmHost(
                 is AllSetNavKey.Tasks.List -> {
                     TaskListScreen(
                         onCreateTaskClick = { multiStack.navigate(AllSetNavKey.Tasks.CreateTask()) },
-                        onTaskClick = { taskId -> multiStack.navigate(AllSetNavKey.Tasks.TaskDetails(taskId)) }
+                        onTaskClick = { taskId -> multiStack.navigate(AllSetNavKey.Tasks.TaskDetails(taskId)) },
+                        viewModel = callViewModel
                     )
                 }
 
@@ -246,7 +247,8 @@ fun AllSetCrmHost(
                 is AllSetNavKey.Tasks.TaskDetails -> {
                     TaskDetailsScreen(
                         taskId = key.taskId,
-                        onBackClick = { multiStack.pop() }
+                        onBackClick = { multiStack.pop() },
+                        viewModel = callViewModel
                     )
                 }
 
@@ -254,7 +256,8 @@ fun AllSetCrmHost(
                 is AllSetNavKey.Meetings.List -> {
                     MeetingListScreen(
                         onScheduleMeetingClick = { multiStack.navigate(AllSetNavKey.Meetings.ScheduleMeeting()) },
-                        onMeetingClick = { meetingId -> multiStack.navigate(AllSetNavKey.Meetings.MeetingDetails(meetingId)) }
+                        onMeetingClick = { meetingId -> multiStack.navigate(AllSetNavKey.Meetings.MeetingDetails(meetingId)) },
+                        viewModel = callViewModel
                     )
                 }
 
@@ -273,7 +276,8 @@ fun AllSetCrmHost(
                 is AllSetNavKey.Meetings.MeetingDetails -> {
                     MeetingDetailsScreen(
                         meetingId = key.meetingId,
-                        onBackClick = { multiStack.pop() }
+                        onBackClick = { multiStack.pop() },
+                        viewModel = callViewModel
                     )
                 }
 

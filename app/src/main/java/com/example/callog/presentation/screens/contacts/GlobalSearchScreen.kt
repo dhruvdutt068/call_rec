@@ -31,6 +31,11 @@ fun GlobalSearchScreen(
 ) {
     var query by remember { mutableStateOf(initialQuery) }
     val contacts by viewModel.contacts.collectAsState()
+    var matchedLeads by remember { mutableStateOf<List<com.example.callog.domain.model.LeadMasterSummary>>(emptyList()) }
+
+    LaunchedEffect(query) {
+        matchedLeads = if (query.isBlank()) emptyList() else viewModel.searchLeadsMaster(query)
+    }
 
     val suggestions = remember(query, contacts) {
         if (query.isBlank()) emptyList()
@@ -103,7 +108,7 @@ fun GlobalSearchScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (suggestions.isEmpty()) {
+            if (suggestions.isEmpty() && matchedLeads.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -111,7 +116,7 @@ fun GlobalSearchScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (query.isBlank()) "Type a name or number to search CRM" else "No immediate suggestions",
+                        text = if (query.isBlank()) "Type a name, number, or lead source to search CRM" else "No immediate suggestions",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -123,6 +128,64 @@ fun GlobalSearchScreen(
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (matchedLeads.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "CRM Leads (${matchedLeads.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(matchedLeads, key = { "lm_${it.lead.id}" }) { summary ->
+                            GlassyCard(onClick = { onContactSelected("LM_${summary.lead.id}") }) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.BusinessCenter,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = summary.lead.leadName?.ifBlank { null } ?: "Lead #${summary.lead.id}",
+                                            style = CallogTypography.entityName,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = listOfNotNull(
+                                                summary.lead.formattedPhone().ifBlank { null },
+                                                summary.stageName,
+                                                summary.statusName,
+                                                summary.sourceName
+                                            ).joinToString(" • "),
+                                            style = CallogTypography.denseData,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (suggestions.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Contacts (${suggestions.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     items(suggestions, key = { it.contactId }) { contact ->
                         GlassyCard(onClick = { onContactSelected(contact.contactId) }) {
                             Row(

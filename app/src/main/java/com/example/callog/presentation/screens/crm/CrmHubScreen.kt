@@ -173,13 +173,15 @@ fun CrmHubScreen(
                 CrmSubTab.TASKS -> {
                     TaskListScreen(
                         onCreateTaskClick = onCreateTaskClick,
-                        onTaskClick = onTaskClick
+                        onTaskClick = onTaskClick,
+                        viewModel = callViewModel
                     )
                 }
                 CrmSubTab.MEETINGS -> {
                     MeetingListScreen(
                         onScheduleMeetingClick = onScheduleMeetingClick,
-                        onMeetingClick = onMeetingClick
+                        onMeetingClick = onMeetingClick,
+                        viewModel = callViewModel
                     )
                 }
                 CrmSubTab.ANALYTICS -> {
@@ -220,17 +222,18 @@ fun PipelineBoardScreen(
 ) {
     val context = LocalContext.current
     val contacts by callViewModel.contacts.collectAsState()
-    val callLogs by callViewModel.callLogs.collectAsState()
-    val remoteStages by callViewModel.leadStages.collectAsState()
-    val remoteLeads by callViewModel.leadsMaster.collectAsState()
+    val crmLookups by callViewModel.crmLookups.collectAsState()
+    val leadSummaries by callViewModel.leadMasterSummaries.collectAsState()
     val isCrmLoading by callViewModel.isCrmLoading.collectAsState()
+
+    var showCreateLeadDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         callViewModel.loadCrmPipeline()
     }
 
-    val stages = remember(remoteStages) {
-        if (remoteStages.isNotEmpty()) {
+    val stages = remember(crmLookups.stages) {
+        if (crmLookups.stages.isNotEmpty()) {
             val stageColors = listOf(
                 Color(0xFF4A4FD8), Color(0xFF45C79A), Color(0xFFF4B544),
                 Color(0xFFB8BCFF), Color(0xFF10B981), Color(0xFF8B5CF6), Color(0xFFEC4899)
@@ -239,7 +242,7 @@ fun PipelineBoardScreen(
                 Icons.Default.FiberNew, Icons.Default.PhoneCallback, Icons.Default.Stars,
                 Icons.Default.Description, Icons.Default.CheckCircle, Icons.Default.Assignment
             )
-            remoteStages.mapIndexed { idx, st ->
+            crmLookups.stages.mapIndexed { idx, st ->
                 PipelineStage(
                     id = st.id.toString(),
                     name = st.name,
@@ -249,11 +252,7 @@ fun PipelineBoardScreen(
             }
         } else {
             listOf(
-                PipelineStage("NEW", "New Leads", Icons.Default.FiberNew, Color(0xFF4A4FD8)),
-                PipelineStage("CONTACTED", "Contacted", Icons.Default.PhoneCallback, Color(0xFF45C79A)),
-                PipelineStage("QUALIFIED", "Qualified", Icons.Default.Stars, Color(0xFFF4B544)),
-                PipelineStage("PROPOSAL", "Proposal", Icons.Default.Description, Color(0xFFB8BCFF)),
-                PipelineStage("WON", "Closed / Won", Icons.Default.CheckCircle, Color(0xFF45C79A))
+                PipelineStage("1", "Initial Contact", Icons.Default.FiberNew, Color(0xFF4A4FD8))
             )
         }
     }
@@ -261,61 +260,63 @@ fun PipelineBoardScreen(
     var selectedStageId by remember { mutableStateOf("") }
     LaunchedEffect(stages) {
         if (selectedStageId.isEmpty() || stages.none { it.id == selectedStageId }) {
-            selectedStageId = stages.firstOrNull()?.id ?: "NEW"
+            selectedStageId = stages.firstOrNull()?.id ?: "1"
         }
     }
 
-    // Generate dynamic pipeline deals from active leads_master or fallback to contacts
-    val deals = remember(remoteLeads, contacts, callLogs, stages) {
-        if (remoteLeads.isNotEmpty()) {
-            remoteLeads.map { lm ->
-                val phoneStr = lm.leadMobile?.toLong()?.toString() ?: ""
-                val formattedPhone = if (phoneStr.isNotBlank()) "+$phoneStr" else "No phone"
-                val stageKey = lm.fkLeadStage?.toString() ?: (stages.firstOrNull()?.id ?: "NEW")
-                val matchedContact = contacts.find { c -> phoneStr.isNotBlank() && c.phoneNumbers.any { p -> p.contains(phoneStr.takeLast(8)) } }
-
-                PipelineDeal(
-                    id = "LM_${lm.id}",
-                    personId = matchedContact?.contactId ?: lm.id.toString(),
-                    contactName = lm.leadName?.ifBlank { null } ?: matchedContact?.name ?: "Lead #${lm.id}",
-                    company = lm.leadSource ?: "Direct CRM Lead",
-                    phoneNumber = formattedPhone,
-                    dealAmount = if (lm.requirementCaptured == true) "Qualified" else "Inquiry",
-                    stageId = stageKey,
-                    priority = if (lm.visitStatus == true) "HIGH" else "MEDIUM",
-                    lastCallTime = lm.lastCallContactedAt?.take(16)?.replace("T", " ") ?: "Not contacted yet",
-                    leadMasterId = lm.id
-                )
-            }
-        } else {
-            val sampleStages = listOf("NEW", "CONTACTED", "QUALIFIED", "PROPOSAL", "WON")
-            val sampleAmounts = listOf("₹45,000", "₹1,20,000", "₹85,000", "₹2,50,000", "₹60,000", "₹1,80,000", "₹95,000")
-            val samplePriorities = listOf("HIGH", "MEDIUM", "LOW")
-            val dateFormat = java.text.SimpleDateFormat("MMM dd, HH:mm", java.util.Locale.getDefault())
-
-            contacts.take(15).mapIndexed { index, contact ->
-                val assignedStage = sampleStages[index % sampleStages.size]
-                val amount = sampleAmounts[index % sampleAmounts.size]
-                val priority = samplePriorities[index % samplePriorities.size]
-                val phone = contact.phoneNumbers.firstOrNull() ?: "+91 98765 43210"
-                val lastCall = callLogs.find { it.number.contains(phone.takeLast(6)) }?.let {
-                    dateFormat.format(java.util.Date(it.timestamp))
-                } ?: "Recently"
-
-                PipelineDeal(
-                    id = "DEAL_$index",
-                    personId = contact.contactId,
-                    contactName = contact.name,
-                    company = if (index % 2 == 0) "Enterprise Client" else "Retail Customer",
-                    phoneNumber = phone,
-                    dealAmount = amount,
-                    stageId = assignedStage,
-                    priority = priority,
-                    lastCallTime = lastCall
-                )
+    // Pre-index contacts once in O(M) so lead matching is O(1) per lead (avoids O(N*M) main-thread ANR)
+    val contactsByNormalizedPhone = remember(contacts) {
+        buildMap<String, com.example.callog.data.provider.ContactDto>(contacts.size) {
+            for (c in contacts) {
+                for (p in c.phoneNumbers) {
+                    val norm = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(p)
+                    if (norm.isNotBlank() && !containsKey(norm)) {
+                        put(norm, c)
+                    }
+                }
             }
         }
     }
+
+    // Offline-first dynamic pipeline deals directly from Room leads_master
+    val deals = remember(leadSummaries, contactsByNormalizedPhone, stages) {
+        leadSummaries.map { summary ->
+            val lm = summary.lead
+            val formattedPhone = lm.formattedPhone().ifBlank { "No phone" }
+            val norm = lm.normalizedMobile
+            val stageKey = lm.fkLeadStage?.toString() ?: (stages.firstOrNull()?.id ?: "1")
+            val matchedContact = if (norm.isNotBlank()) contactsByNormalizedPhone[norm] else null
+
+            val subtitleParts = listOfNotNull(
+                summary.sourceName?.ifBlank { null },
+                summary.salesOwnerName?.let { "Sales: $it" } ?: summary.presalesOwnerName?.let { "Presales: $it" }
+            )
+            val badgeText = summary.statusName?.uppercase()
+                ?: if (lm.visitStatus == true) "VISITED" else if (lm.requirementCaptured == true) "QUALIFIED" else "NEW"
+
+            PipelineDeal(
+                id = "LM_${lm.id}",
+                personId = matchedContact?.contactId ?: "LM_${lm.id}",
+                contactName = lm.leadName?.ifBlank { null } ?: matchedContact?.name ?: "Lead #${lm.id}",
+                company = subtitleParts.joinToString(" • ").ifBlank { "CRM Lead" },
+                phoneNumber = formattedPhone,
+                dealAmount = buildString {
+                    append(if (lm.requirementCaptured == true) "Req ✓" else "Inquiry")
+                    if (lm.optionsShared == true) append(" • Opts ✓")
+                    if (lm.visitStatus == true) append(" • Visit ✓")
+                },
+                stageId = stageKey,
+                priority = badgeText,
+                lastCallTime = lm.lastCallContactedAt?.take(16)?.replace("T", " ")
+                    ?: lm.lastWaContactedAt?.take(16)?.replace("T", " ")?.let { "WA: $it" }
+                    ?: "Not contacted",
+                leadMasterId = lm.id
+            )
+        }
+    }
+
+    val qualifiedCount = remember(leadSummaries) { leadSummaries.count { it.lead.requirementCaptured == true } }
+    val visitedCount = remember(leadSummaries) { leadSummaries.count { it.lead.visitStatus == true } }
 
     val activeStageDeals = remember(deals, selectedStageId) {
         deals.filter { it.stageId == selectedStageId }
@@ -327,7 +328,7 @@ fun PipelineBoardScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Pipeline summary card
+        // Real Pipeline Summary Card (from leads_master)
         GlassyCard(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -336,29 +337,41 @@ fun PipelineBoardScreen(
             ) {
                 Column {
                     Text(
-                        text = "Sales Pipeline Volume",
+                        text = "CRM Leads Master",
                         style = MaterialTheme.typography.bodySmall,
                         color = Slate400
                     )
                     Text(
-                        text = "₹8,35,000",
+                        text = "${leadSummaries.size} Leads",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = Green500
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Active Deals", style = MaterialTheme.typography.labelSmall, color = Slate400)
-                        Text("${deals.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Slate50)
+                        Text("Qualified", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        Text("$qualifiedCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Slate50)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Win Rate", style = MaterialTheme.typography.labelSmall, color = Slate400)
-                        Text("68%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AllSetLavender)
+                        Text("Visited", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        Text("$visitedCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AllSetLavender)
+                    }
+                    FilledTonalIconButton(
+                        onClick = { showCreateLeadDialog = true }
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = "Create Lead")
                     }
                 }
             }
+        }
+
+        if (isCrmLoading && leadSummaries.isEmpty()) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
         // Horizontal Stages Selector
@@ -424,11 +437,18 @@ fun PipelineBoardScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "No deals in this stage yet",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Slate400
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (leadSummaries.isEmpty()) "No leads synced yet. Tap + to create one or sync." else "No leads in this stage yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Slate400
+                    )
+                    OutlinedButton(onClick = { showCreateLeadDialog = true }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Create Lead")
+                    }
+                }
             }
         } else {
             LazyColumn(
@@ -457,6 +477,97 @@ fun PipelineBoardScreen(
                 }
             }
         }
+    }
+
+    if (showCreateLeadDialog) {
+        var leadName by remember { mutableStateOf("") }
+        var leadPhone by remember { mutableStateOf("") }
+        var leadSource by remember { mutableStateOf(crmLookups.leadSources.firstOrNull()?.name ?: "Android App") }
+        var chosenStageId by remember { mutableStateOf(selectedStageId.toLongOrNull() ?: crmLookups.stages.firstOrNull()?.id) }
+        var chosenStatusId by remember { mutableStateOf(crmLookups.statuses.firstOrNull()?.id) }
+        var chosenOwnerId by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showCreateLeadDialog = false },
+            title = { Text("New CRM Lead") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = leadName,
+                        onValueChange = { leadName = it },
+                        label = { Text("Lead Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = leadPhone,
+                        onValueChange = { leadPhone = it },
+                        label = { Text("Mobile Number") },
+                        placeholder = { Text("+91 9876543210") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = leadSource,
+                        onValueChange = { leadSource = it },
+                        label = { Text("Lead Source") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (crmLookups.statuses.isNotEmpty()) {
+                        Text("Status", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            crmLookups.statuses.forEach { st ->
+                                FilterChip(
+                                    selected = chosenStatusId == st.id,
+                                    onClick = { chosenStatusId = st.id },
+                                    label = { Text(st.name) }
+                                )
+                            }
+                        }
+                    }
+                    if (crmLookups.teamMembers.isNotEmpty()) {
+                        Text("Sales Owner", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            crmLookups.teamMembers.forEach { member ->
+                                FilterChip(
+                                    selected = chosenOwnerId == member.id,
+                                    onClick = { chosenOwnerId = if (chosenOwnerId == member.id) null else member.id },
+                                    label = { Text(member.name) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = leadName.isNotBlank() && leadPhone.filter { it.isDigit() }.length >= 7,
+                    onClick = {
+                        callViewModel.createLeadMaster(
+                            name = leadName,
+                            phone = leadPhone,
+                            stageId = chosenStageId,
+                            statusId = chosenStatusId,
+                            sourceName = leadSource,
+                            salesOwnerId = chosenOwnerId
+                        )
+                        showCreateLeadDialog = false
+                    }
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateLeadDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

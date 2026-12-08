@@ -65,7 +65,8 @@ fun CallogBottomNavigation(
     onCreateTask: () -> Unit,
     onScheduleMeeting: () -> Unit,
     onLogCall: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLeadsMaster: (() -> Unit)? = null
 ) = CallogBottomNavigation(
     isContactsSelected = selectedTab == CrmBottomTab.CONTACTS,
     isDialerSelected = selectedTab == CrmBottomTab.DIALER,
@@ -79,7 +80,8 @@ fun CallogBottomNavigation(
     onCreateTask = onCreateTask,
     onScheduleMeeting = onScheduleMeeting,
     onLogCall = onLogCall,
-    modifier = modifier
+    modifier = modifier,
+    onOpenLeadsMaster = onOpenLeadsMaster
 )
 
 @Composable
@@ -122,7 +124,8 @@ fun CallogBottomNavigation(
     onCreateTask: () -> Unit,
     onScheduleMeeting: () -> Unit,
     onLogCall: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLeadsMaster: (() -> Unit)? = null
 ) {
     var isQuickActionsOpen by remember { mutableStateOf(false) }
 
@@ -175,6 +178,12 @@ fun CallogBottomNavigation(
                 )
         ) {
             QuickActionsCard(
+                onOpenLeadsMaster = onOpenLeadsMaster?.let { open ->
+                    {
+                        isQuickActionsOpen = false
+                        open()
+                    }
+                },
                 onAddContact = {
                     isQuickActionsOpen = false
                     onAddContact()
@@ -459,7 +468,8 @@ fun QuickActionsCard(
     onCreateTask: () -> Unit,
     onScheduleMeeting: () -> Unit,
     onLogCall: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLeadsMaster: (() -> Unit)? = null
 ) {
     Surface(
         modifier = modifier
@@ -497,6 +507,17 @@ fun QuickActionsCard(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
                 modifier = Modifier.padding(bottom = 4.dp)
             )
+
+            if (onOpenLeadsMaster != null) {
+                QuickActionMenuItem(
+                    icon = Icons.Filled.BusinessCenter,
+                    iconTint = AllSetLavender,
+                    iconContainerColor = AllSetLavender.copy(alpha = 0.2f),
+                    label = "Leads Master & CRM",
+                    description = "Pipeline stages, leads & deals",
+                    onClick = onOpenLeadsMaster
+                )
+            }
 
             QuickActionMenuItem(
                 icon = Icons.Outlined.PersonAdd,
