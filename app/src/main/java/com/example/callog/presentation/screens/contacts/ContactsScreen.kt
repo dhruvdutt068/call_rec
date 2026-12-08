@@ -82,8 +82,30 @@ fun ContactsScreen(
         pagedCloudContacts = pagedCloudContacts,
         onEvent = { contactsViewModel.onEvent(it) },
         onCallClick = { phone ->
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
-            context.startActivity(intent)
+            val uri = Uri.fromParts("tel", phone.trim(), null)
+            val tm = context.getSystemService(android.content.Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+            val hasCallPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CALL_PHONE
+            ) == PackageManager.PERMISSION_GRANTED
+            val placed = if (hasCallPerm && tm != null) {
+                runCatching { tm.placeCall(uri, android.os.Bundle()) }.isSuccess
+            } else false
+            if (!placed) {
+                val sysDialer = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    tm?.systemDialerPackage?.takeIf { it.isNotBlank() && it != context.packageName }
+                } else null
+                val dialIntent = Intent(Intent.ACTION_DIAL, uri).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    if (sysDialer != null) setPackage(sysDialer)
+                }
+                runCatching { context.startActivity(dialIntent) }
+                    .onFailure {
+                        context.startActivity(Intent(Intent.ACTION_DIAL, uri).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        })
+                    }
+            }
         },
         onContactClick = { contactItem ->
             when (contactItem) {

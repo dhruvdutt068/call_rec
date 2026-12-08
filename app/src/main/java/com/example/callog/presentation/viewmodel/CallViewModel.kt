@@ -54,7 +54,8 @@ class CallViewModel @Inject constructor(
     private val personRepository: com.example.callog.domain.repository.PersonRepository,
     private val conversationRepository: com.example.callog.domain.repository.ConversationRepository,
     private val callSessionManager: com.example.callog.domain.service.CallSessionManager,
-    private val authRepository: com.example.callog.domain.repository.AuthRepository
+    private val authRepository: com.example.callog.domain.repository.AuthRepository,
+    private val leadMasterRepository: com.example.callog.domain.repository.LeadMasterRepository
 ) : ViewModel() {
 
     val activeCallSession: StateFlow<com.example.callog.domain.call.CallSessionState?> = callSessionManager.activeCallSession
@@ -102,71 +103,90 @@ class CallViewModel @Inject constructor(
 
     /**
      * Unified call initiation point for the entire application.
-     * Pre-seeds the session, launches InCallActivity, and invokes TelecomManager.placeCall.
+     * Hands off directly to the native device Call UI via TelecomManager.placeCall (never launches
+     * our custom InCallActivity and never triggers an app chooser) so OEM 2-way call recording
+     * works reliably, while recording the CRM call touchpoint in background.
      */
     fun initiateCall(context: android.content.Context, number: String, simSlot: Int = 0) {
         if (number.isBlank()) return
         val cleanNumber = number.trim()
-        val uri = android.net.Uri.parse("tel:${android.net.Uri.encode(cleanNumber)}")
+        val uri = android.net.Uri.fromParts("tel", cleanNumber, null)
 
-        // 1. Initialize outgoing call session in CallSessionManager
-        callSessionManager.startOutgoingCall(cleanNumber, simSlot)
-
-        // 2. Launch Callog In-Call CRM UI directly in foreground
-        try {
-            val inCallIntent = android.content.Intent(context, com.example.callog.presentation.call.InCallActivity::class.java).apply {
-                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
-                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        // Record CRM lead call touchpoint asynchronously without blocking native dialer launch
+        viewModelScope.launch {
+            runCatching {
+                leadMasterRepository.recordCallTouchpoint(cleanNumber, java.time.Instant.now().toString())
             }
-            context.startActivity(inCallIntent)
-        } catch (e: Exception) {
-            DeveloperLogger.error("CallViewModel", "Failed to launch InCallActivity: ${e.message}")
         }
 
-        // 3. Connect telephony line via TelecomManager if default dialer
         val telecomManager = context.getSystemService(android.content.Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
-        val isDefault = com.example.callog.core.telecom.TelecomRoleHelper.isDefaultDialer(context)
+        val systemDialerPkg = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            telecomManager?.systemDialerPackage?.takeIf { it.isNotBlank() && it != context.packageName }
+        } else null
         val selectedSim = _activeSims.value.getOrNull(simSlot)
 
-        if (isDefault && telecomManager != null) {
-            val extras = android.os.Bundle().apply {
-                selectedSim?.let { sim ->
-                    putInt("subscription_id", sim.subscriptionId)
-                    putInt("android.telephony.extra.SUBSCRIPTION_INDEX", sim.subscriptionId)
-                    putInt("com.android.phone.extra.slot", sim.slotIndex)
-                    putInt("simSlot", sim.slotIndex)
+        val hasCallPermission = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.CALL_PHONE
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        if (hasCallPermission) {
+            // 1. Primary path: TelecomManager.placeCall goes straight to Android Telecom & native device Call UI (no chooser)
+            if (telecomManager != null) {
+                try {
+                    val extras = android.os.Bundle().apply {
+                        selectedSim?.let { sim ->
+                            putInt("subscription_id", sim.subscriptionId)
+                            putInt("android.telephony.extra.SUBSCRIPTION_INDEX", sim.subscriptionId)
+                            putInt("com.android.phone.extra.slot", sim.slotIndex)
+                            putInt("simSlot", sim.slotIndex)
+                        }
+                    }
+                    telecomManager.placeCall(uri, extras)
+                    return
+                } catch (e: Exception) {
+                    DeveloperLogger.warning("CallViewModel", "TelecomManager.placeCall failed (${e.message}), trying targeted ACTION_CALL")
                 }
             }
+
+            // 2. Fallback: ACTION_CALL explicitly targeted at system telecom package so chooser never appears
             try {
-                telecomManager.placeCall(uri, extras)
-            } catch (se: SecurityException) {
-                try {
-                    val intent = android.content.Intent(android.content.Intent.ACTION_CALL, uri).apply {
+                val baseIntent = android.content.Intent(android.content.Intent.ACTION_CALL, uri)
+                val targetPkg = context.packageManager.queryIntentActivities(baseIntent, 0)
+                    .map { it.activityInfo.packageName }
+                    .firstOrNull { it != context.packageName }
+                    ?: "com.android.server.telecom"
+                val callIntent = android.content.Intent(android.content.Intent.ACTION_CALL, uri).apply {
+                    flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    setPackage(targetPkg)
+                }
+                context.startActivity(callIntent)
+                return
+            } catch (e: Exception) {
+                DeveloperLogger.warning("CallViewModel", "Targeted ACTION_CALL failed (${e.message}), falling back to native ACTION_DIAL")
+            }
+        }
+
+        // 3. Permission-less fallback: open native system dialer pre-filled (explicitly excluding our own app)
+        try {
+            val baseDial = android.content.Intent(android.content.Intent.ACTION_DIAL, uri)
+            val dialPkg = systemDialerPkg ?: context.packageManager.queryIntentActivities(baseDial, 0)
+                .map { it.activityInfo.packageName }
+                .firstOrNull { it != context.packageName }
+            val dialIntent = android.content.Intent(android.content.Intent.ACTION_DIAL, uri).apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                if (dialPkg != null) setPackage(dialPkg)
+            }
+            context.startActivity(dialIntent)
+        } catch (e: Exception) {
+            try {
+                context.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_DIAL, uri).apply {
                         flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                     }
-                    context.startActivity(intent)
-                } catch (e: Exception) {
-                    DeveloperLogger.error("CallViewModel", "Failed to place call via fallback: ${e.message}")
-                }
-            }
-        } else {
-            try {
-                val intent = android.content.Intent(android.content.Intent.ACTION_CALL, uri).apply {
-                    flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                    selectedSim?.let { sim ->
-                        putExtra("subscription_id", sim.subscriptionId)
-                        putExtra("android.telephony.extra.SUBSCRIPTION_INDEX", sim.subscriptionId)
-                        putExtra("com.android.phone.extra.slot", sim.slotIndex)
-                        putExtra("simSlot", sim.slotIndex)
-                    }
-                }
-                context.startActivity(intent)
-            } catch (e: SecurityException) {
-                val dialIntent = android.content.Intent(android.content.Intent.ACTION_DIAL, uri).apply {
-                    flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                context.startActivity(dialIntent)
+                )
+            } catch (err: Exception) {
+                DeveloperLogger.error("CallViewModel", "Failed to launch native device dialer: ${err.message}")
             }
         }
     }
@@ -845,30 +865,51 @@ class CallViewModel @Inject constructor(
         }
     }
 
-    // --- CRM Pipeline Integration (leads_master & lead_stages) ---
-    private val _leadStages = MutableStateFlow<List<com.example.callog.data.remote.model.SupabaseLeadStage>>(emptyList())
-    val leadStages: StateFlow<List<com.example.callog.data.remote.model.SupabaseLeadStage>> = _leadStages.asStateFlow()
+    // --- CRM Pipeline, Tasks & Consultations Integration (Offline-First leads_master) ---
+    val crmLookups: StateFlow<com.example.callog.domain.model.CrmLookups> = leadMasterRepository.observeLookups()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.callog.domain.model.CrmLookups())
 
-    private val _leadsMaster = MutableStateFlow<List<com.example.callog.data.remote.model.SupabaseLeadMaster>>(emptyList())
-    val leadsMaster: StateFlow<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = _leadsMaster.asStateFlow()
+    val leadMasterSummaries: StateFlow<List<com.example.callog.domain.model.LeadMasterSummary>> =
+        leadMasterRepository.observeAllLeads()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allLeadTasks: StateFlow<List<com.example.callog.domain.model.LeadTaskWithLead>> =
+        leadMasterRepository.observeAllTasks()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allLeadConsultations: StateFlow<List<com.example.callog.domain.model.LeadConsultationWithLead>> =
+        leadMasterRepository.observeAllConsultations()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val leadStages: StateFlow<List<com.example.callog.data.remote.model.SupabaseLeadStage>> = crmLookups
+        .map { lookups ->
+            lookups.stages.map {
+                com.example.callog.data.remote.model.SupabaseLeadStage(
+                    id = it.id,
+                    name = it.name,
+                    sortOrder = it.sortOrder,
+                    isActive = it.isActive,
+                    kind = it.kind,
+                    createdAt = it.createdAt
+                )
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val leadsMaster: StateFlow<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = leadMasterSummaries
+        .map { list -> list.map { it.lead.toRemote() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _isCrmLoading = MutableStateFlow(false)
     val isCrmLoading: StateFlow<Boolean> = _isCrmLoading.asStateFlow()
 
-    fun loadCrmPipeline() {
+    fun loadCrmPipeline(forceFull: Boolean = false) {
         viewModelScope.launch {
             _isCrmLoading.value = true
             try {
-                val stagesRes = supabaseService.fetchLeadStages()
-                if (stagesRes.isSuccess) {
-                    _leadStages.value = stagesRes.getOrDefault(emptyList())
-                }
-                val leadsRes = supabaseService.fetchLeadsMaster()
-                if (leadsRes.isSuccess) {
-                    _leadsMaster.value = leadsRes.getOrDefault(emptyList())
-                }
+                leadMasterRepository.syncAllCrmData(forceFull = forceFull)
             } catch (e: Exception) {
-                DeveloperLogger.warning("CRM_LOAD_FAILED", "Failed loading CRM pipeline from Supabase: ${e.message}")
+                DeveloperLogger.warning("CRM_LOAD_FAILED", "Failed syncing CRM pipeline from Supabase: ${e.message}")
             } finally {
                 _isCrmLoading.value = false
             }
@@ -877,15 +918,109 @@ class CallViewModel @Inject constructor(
 
     fun updateLeadStage(leadId: Long, newStageId: Long) {
         viewModelScope.launch {
-            val result = supabaseService.updateLeadMasterStage(leadId, newStageId)
+            val result = leadMasterRepository.updateLeadStage(leadId, newStageId)
             if (result.isSuccess) {
-                _leadsMaster.value = _leadsMaster.value.map {
-                    if (it.id == leadId) it.copy(fkLeadStage = newStageId) else it
-                }
                 DeveloperLogger.success("CRM_STAGE_UPDATED", "Lead $leadId moved to stage $newStageId")
             } else {
                 DeveloperLogger.warning("CRM_STAGE_UPDATE_FAILED", "Failed updating stage for lead $leadId: ${result.exceptionOrNull()?.message}")
             }
         }
+    }
+
+    fun updateLeadStatus(leadId: Long, newStatusId: Long) {
+        viewModelScope.launch {
+            leadMasterRepository.updateLeadStatus(leadId, newStatusId)
+        }
+    }
+
+    fun createLeadMaster(
+        name: String,
+        phone: String,
+        stageId: Long? = null,
+        statusId: Long? = null,
+        sourceName: String? = null,
+        salesOwnerId: String? = null,
+        onResult: (Long?) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = leadMasterRepository.createLead(
+                name = name,
+                rawPhone = phone,
+                stageId = stageId,
+                statusId = statusId,
+                sourceName = sourceName,
+                salesOwnerId = salesOwnerId
+            )
+            onResult(res.getOrNull()?.id)
+        }
+    }
+
+    fun createCrmTask(
+        leadId: Long,
+        title: String,
+        taskType: String,
+        dueAtIso: String,
+        assigneeId: String? = null,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            leadMasterRepository.createTask(
+                leadId = leadId,
+                title = title,
+                taskType = taskType,
+                dueAtIso = dueAtIso,
+                assigneeId = assigneeId
+            )
+            onDone()
+        }
+    }
+
+    fun toggleCrmTask(taskId: Long, completed: Boolean, outcome: String = "") {
+        viewModelScope.launch {
+            val repName = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
+            leadMasterRepository.toggleTaskCompletion(taskId, completed, outcome, repName)
+        }
+    }
+
+    fun scheduleCrmConsultation(
+        leadId: Long,
+        scheduledAtIso: String,
+        durationMinutes: Int = 30,
+        mode: String = "office",
+        location: String = "",
+        consultantId: String? = null,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val repName = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
+            leadMasterRepository.scheduleConsultation(
+                leadId = leadId,
+                scheduledAtIso = scheduledAtIso,
+                durationMinutes = durationMinutes,
+                mode = mode,
+                location = location,
+                consultantId = consultantId,
+                createdByName = repName
+            )
+            onDone()
+        }
+    }
+
+    fun updateCrmConsultationOutcome(consultationId: Long, status: String, outcome: String) {
+        viewModelScope.launch {
+            leadMasterRepository.updateConsultationOutcome(consultationId, status, outcome)
+        }
+    }
+
+    suspend fun findLeadMasterByPhoneOrId(contactIdOrPhone: String): com.example.callog.data.local.entity.LeadMasterEntity? {
+        val numericId = contactIdOrPhone.removePrefix("LM_").toLongOrNull()
+        if (numericId != null) {
+            leadMasterRepository.getLeadById(numericId)?.let { return it }
+        }
+        return leadMasterRepository.findLeadByPhone(contactIdOrPhone)
+    }
+
+    suspend fun searchLeadsMaster(query: String): List<com.example.callog.domain.model.LeadMasterSummary> {
+        return leadMasterRepository.searchLeads(query)
     }
 }

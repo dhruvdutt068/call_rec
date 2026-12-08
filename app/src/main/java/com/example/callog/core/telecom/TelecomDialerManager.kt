@@ -103,8 +103,14 @@ open class TelecomDialerManager @Inject constructor(
                     "TELECOM_FALLBACK_DIAL",
                     "CALL_PHONE permission missing or TelecomManager null. Launching ACTION_DIAL intent."
                 )
+                val systemDialerPkg = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    telecomManager?.systemDialerPackage?.takeIf { it.isNotBlank() && it != context.packageName }
+                } else null
                 val dialIntent = Intent(Intent.ACTION_DIAL, uri).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    if (systemDialerPkg != null) {
+                        setPackage(systemDialerPkg)
+                    }
                     if (handle != null) {
                         putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
                     }
