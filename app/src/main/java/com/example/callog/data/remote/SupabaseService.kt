@@ -680,6 +680,7 @@ class SupabaseService @Inject constructor(
     suspend fun fetchLeadsMaster(
         stageId: Long? = null,
         sinceUpdatedAt: String? = null,
+        ownerUserId: String? = null,
         offset: Long = 0,
         limit: Long = 200
     ): Result<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = withContext(Dispatchers.IO) {
@@ -692,6 +693,12 @@ class SupabaseService @Inject constructor(
                         }
                         if (!sinceUpdatedAt.isNullOrBlank()) {
                             gte(Fields.UPDATED_AT, sinceUpdatedAt)
+                        }
+                        if (!ownerUserId.isNullOrBlank()) {
+                            or {
+                                eq(Fields.FK_SALES_OWNER, ownerUserId)
+                                eq(Fields.FK_PRESALES_OWNER, ownerUserId)
+                            }
                         }
                     }
                     order(column = Fields.UPDATED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
@@ -708,6 +715,7 @@ class SupabaseService @Inject constructor(
 
     suspend fun fetchAllLeadsMasterPaginated(
         sinceUpdatedAt: String? = null,
+        ownerUserId: String? = null,
         pageSize: Long = 500,
         maxPages: Int = 20
     ): Result<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = withContext(Dispatchers.IO) {
@@ -717,6 +725,7 @@ class SupabaseService @Inject constructor(
             while (page < maxPages) {
                 val res = fetchLeadsMaster(
                     sinceUpdatedAt = sinceUpdatedAt,
+                    ownerUserId = ownerUserId,
                     offset = page * pageSize,
                     limit = pageSize
                 )
@@ -1029,13 +1038,22 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadTasks(leadId: Long? = null, limit: Long = 500): Result<List<com.example.callog.data.remote.model.SupabaseLeadTask>> = withContext(Dispatchers.IO) {
+    suspend fun fetchLeadTasks(
+        leadId: Long? = null,
+        assigneeId: String? = null,
+        limit: Long = 500
+    ): Result<List<com.example.callog.data.remote.model.SupabaseLeadTask>> = withContext(Dispatchers.IO) {
         return@withContext try {
             val tasks = getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS)
                 .select {
-                    if (leadId != null) {
+                    if (leadId != null || !assigneeId.isNullOrBlank()) {
                         filter {
-                            eq(Fields.LEAD_ID, leadId)
+                            if (leadId != null) {
+                                eq(Fields.LEAD_ID, leadId)
+                            }
+                            if (!assigneeId.isNullOrBlank()) {
+                                eq(Fields.FK_ASSIGNEE, assigneeId)
+                            }
                         }
                     }
                     order(column = Fields.DUE_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)

@@ -29,11 +29,15 @@ import com.example.callog.data.local.entity.SyncCursorEntity
 import com.example.callog.data.local.entity.TeamMemberEntity
 import com.example.callog.data.provider.ContactRingtoneSyncManager
 import com.example.callog.data.remote.SupabaseService
+import com.example.callog.domain.model.AuthSessionState
 import com.example.callog.domain.model.CrmLookups
+import com.example.callog.domain.model.LeadAccessScope
 import com.example.callog.domain.model.LeadConsultationWithLead
 import com.example.callog.domain.model.LeadMasterProfile
 import com.example.callog.domain.model.LeadMasterSummary
+import com.example.callog.domain.model.LeadOwnershipPolicy
 import com.example.callog.domain.model.LeadTaskWithLead
+import com.example.callog.domain.repository.AuthRepository
 import com.example.callog.domain.repository.LeadMasterRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,7 +74,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
     private val leadConsultationDao: LeadConsultationDao,
     private val leadRequirementDao: LeadRequirementDao,
     private val supabaseService: SupabaseService,
-    private val contactRingtoneSyncManager: ContactRingtoneSyncManager
+    private val contactRingtoneSyncManager: ContactRingtoneSyncManager,
+    private val authRepository: AuthRepository
 ) : LeadMasterRepository {
 
     companion object {
@@ -126,9 +131,24 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
     }
 
+    private fun currentAccessScope(): LeadAccessScope {
+        return LeadOwnershipPolicy.resolveScope(authRepository.authState.value)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeScopedLeadEntities(): Flow<List<LeadMasterEntity>> {
+        return authRepository.authState.flatMapLatest { authState ->
+            when (val scope = LeadOwnershipPolicy.resolveScope(authState)) {
+                LeadAccessScope.None -> flowOf(emptyList())
+                LeadAccessScope.All -> leadMasterDao.getAllLeadsMasterFlow()
+                is LeadAccessScope.OwnedBy -> leadMasterDao.getLeadsMasterForOwnerFlow(scope.userId)
+            }
+        }
+    }
+
     override fun observeAllLeads(): Flow<List<LeadMasterSummary>> {
         return combine(
-            leadMasterDao.getAllLeadsMasterFlow(),
+            observeScopedLeadEntities(),
             observeLookups()
         ) { leads, lookups ->
             val stageMap = lookups.stages.associateBy { it.id }
@@ -144,7 +164,13 @@ class LeadMasterRepositoryImpl @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeLeadProfileById(leadId: Long): Flow<LeadMasterProfile?> {
-        return leadMasterDao.getLeadMasterByIdFlow(leadId).flatMapLatest { lead ->
+        return combine(
+            leadMasterDao.getLeadMasterByIdFlow(leadId),
+            authRepository.authState
+        ) { lead, authState ->
+            val scope = LeadOwnershipPolicy.resolveScope(authState)
+            lead?.takeIf { LeadOwnershipPolicy.isLeadVisible(it, scope) }
+        }.flatMapLatest { lead ->
             if (lead == null) flowOf(null) else buildProfileFlow(lead)
         }
     }
@@ -153,15 +179,42 @@ class LeadMasterRepositoryImpl @Inject constructor(
     override fun observeLeadProfileByPhone(rawPhone: String): Flow<LeadMasterProfile?> {
         val norm = PhoneNumberNormalizer.normalize(rawPhone)
         if (norm.isBlank()) return flowOf(null)
-        return leadMasterDao.getLeadMasterByNormalizedMobileFlow(norm).flatMapLatest { lead ->
+        return combine(
+            leadMasterDao.getLeadMasterByNormalizedMobileFlow(norm),
+            authRepository.authState
+        ) { lead, authState ->
+            val scope = LeadOwnershipPolicy.resolveScope(authState)
+            lead?.takeIf { LeadOwnershipPolicy.isLeadVisible(it, scope) }
+        }.flatMapLatest { lead ->
             if (lead == null) flowOf(null) else buildProfileFlow(lead)
         }
     }
 
+    private fun currentAuthenticatedUserId(): String? =
+        (authRepository.authState.value as? AuthSessionState.Authenticated)
+            ?.userId
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+    private fun isTaskAssignedToUser(task: LeadTaskEntity, userId: String?): Boolean =
+        task.isAssignedTo(userId)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun buildProfileFlow(lead: LeadMasterEntity): Flow<LeadMasterProfile> {
+        val ownerTasksFlow = authRepository.authState.flatMapLatest { authState ->
+            val currentUserId = (authState as? AuthSessionState.Authenticated)
+                ?.userId
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            if (currentUserId == null) {
+                flowOf(emptyList())
+            } else {
+                leadTaskDao.getTasksForLeadAndAssigneeFlow(lead.id, currentUserId)
+            }
+        }
         return combine(
             observeLookups(),
-            leadTaskDao.getTasksForLeadFlow(lead.id),
+            ownerTasksFlow,
             leadNoteDao.getNotesForLeadFlow(lead.id),
             leadConsultationDao.getConsultationsForLeadFlow(lead.id),
             leadRequirementDao.getLatestRequirementForLeadFlow(lead.id)
@@ -189,35 +242,66 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeAllTasks(): Flow<List<LeadTaskWithLead>> {
+        val ownerTasksFlow = authRepository.authState.flatMapLatest { authState ->
+            val currentUserId = (authState as? AuthSessionState.Authenticated)
+                ?.userId
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            if (currentUserId == null) {
+                flowOf(emptyList())
+            } else {
+                leadTaskDao.getTasksForAssigneeFlow(currentUserId)
+            }
+        }
         return combine(
-            leadTaskDao.getAllTasksFlow(),
+            ownerTasksFlow,
             leadMasterDao.getAllLeadsMasterFlow(),
-            teamMemberDao.getActiveTeamMembersFlow()
-        ) { tasks, leads, members ->
+            teamMemberDao.getActiveTeamMembersFlow(),
+            authRepository.authState
+        ) { tasks, leads, members, authState ->
+            val currentUserId = (authState as? AuthSessionState.Authenticated)
+                ?.userId
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: return@combine emptyList()
             val leadMap = leads.associateBy { it.id }
             val memberMap = members.associateBy { it.id }
-            tasks.map { task ->
-                val lead = leadMap[task.leadId]
-                LeadTaskWithLead(
-                    task = task,
-                    leadName = lead?.leadName?.ifBlank { null } ?: "Lead #${task.leadId}",
-                    leadPhone = lead?.formattedPhone()?.ifBlank { null },
-                    assigneeName = task.fkAssignee?.let { memberMap[it]?.name }
-                )
-            }
+            tasks
+                .filter { isTaskAssignedToUser(it, currentUserId) }
+                .map { task ->
+                    val lead = leadMap[task.leadId]
+                    LeadTaskWithLead(
+                        task = task,
+                        leadName = lead?.leadName?.ifBlank { null } ?: "Lead #${task.leadId}",
+                        leadPhone = lead?.formattedPhone()?.ifBlank { null },
+                        assigneeName = task.fkAssignee?.let { memberMap[it]?.name }
+                    )
+                }
         }
     }
 
     override fun observeAllConsultations(): Flow<List<LeadConsultationWithLead>> {
         return combine(
             leadConsultationDao.getAllConsultationsFlow(),
-            leadMasterDao.getAllLeadsMasterFlow(),
-            teamMemberDao.getActiveTeamMembersFlow()
-        ) { consultations, leads, members ->
+            observeScopedLeadEntities(),
+            teamMemberDao.getActiveTeamMembersFlow(),
+            authRepository.authState
+        ) { consultations, leads, members, authState ->
+            val scope = LeadOwnershipPolicy.resolveScope(authState)
+            if (scope is LeadAccessScope.None) return@combine emptyList()
             val leadMap = leads.associateBy { it.id }
             val memberMap = members.associateBy { it.id }
-            consultations.map { item ->
+            val visibleConsultations = when (scope) {
+                LeadAccessScope.All -> consultations
+                is LeadAccessScope.OwnedBy -> consultations.filter { item ->
+                    leadMap.containsKey(item.leadId) ||
+                        item.fkConsultant?.trim().equals(scope.userId, ignoreCase = true)
+                }
+                LeadAccessScope.None -> emptyList()
+            }
+            visibleConsultations.map { item ->
                 val lead = leadMap[item.leadId]
                 LeadConsultationWithLead(
                     consultation = item,
@@ -230,25 +314,34 @@ class LeadMasterRepositoryImpl @Inject constructor(
     }
 
     override suspend fun findLeadByPhone(rawPhone: String): LeadMasterEntity? = withContext(Dispatchers.IO) {
+        val scope = currentAccessScope()
+        if (scope is LeadAccessScope.None) return@withContext null
         val norm = PhoneNumberNormalizer.normalize(rawPhone)
-        if (norm.isNotBlank()) {
-            leadMasterDao.getLeadMasterByNormalizedMobile(norm)?.let { return@withContext it }
-        }
-        val digits = rawPhone.filter { it.isDigit() }
-        val last10 = if (digits.length >= 10) digits.takeLast(10).toDoubleOrNull() else null
-        val full = digits.toDoubleOrNull()
-        (last10?.let { leadMasterDao.getLeadMasterByMobile(it) })
-            ?: (full?.let { leadMasterDao.getLeadMasterByMobile(it) })
+        val matched = (if (norm.isNotBlank()) leadMasterDao.getLeadMasterByNormalizedMobile(norm) else null)
+            ?: run {
+                val digits = rawPhone.filter { it.isDigit() }
+                val last10 = if (digits.length >= 10) digits.takeLast(10).toDoubleOrNull() else null
+                val full = digits.toDoubleOrNull()
+                (last10?.let { leadMasterDao.getLeadMasterByMobile(it) })
+                    ?: (full?.let { leadMasterDao.getLeadMasterByMobile(it) })
+            }
+        matched?.takeIf { LeadOwnershipPolicy.isLeadVisible(it, scope) }
     }
 
     override suspend fun getLeadById(leadId: Long): LeadMasterEntity? = withContext(Dispatchers.IO) {
-        leadMasterDao.getLeadMasterById(leadId)
+        val scope = currentAccessScope()
+        if (scope is LeadAccessScope.None) return@withContext null
+        leadMasterDao.getLeadMasterById(leadId)?.takeIf { LeadOwnershipPolicy.isLeadVisible(it, scope) }
     }
 
     override suspend fun searchLeads(query: String): List<LeadMasterSummary> = withContext(Dispatchers.IO) {
         val escaped = escapeLikeQuery(query)
         if (escaped.isBlank()) return@withContext emptyList()
-        val matches = leadMasterDao.searchLeadsMaster(escaped)
+        val matches = when (val scope = currentAccessScope()) {
+            LeadAccessScope.None -> return@withContext emptyList()
+            LeadAccessScope.All -> leadMasterDao.searchLeadsMaster(escaped)
+            is LeadAccessScope.OwnedBy -> leadMasterDao.searchLeadsMasterForOwner(scope.userId, escaped)
+        }
         val stageMap = leadStageDao.getAllLeadStages().associateBy { it.id }
         val statusMap = leadStatusDao.getAllLeadStatuses().associateBy { it.id }
         val memberMap = teamMemberDao.getAllTeamMembers().associateBy { it.id }
@@ -272,10 +365,20 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 val now = nowIsoUtc()
                 val mobileDouble = LeadMasterEntity.parseMobileDouble(rawPhone)
                 val norm = PhoneNumberNormalizer.normalize(rawPhone)
-                val existing = if (norm.isNotBlank()) leadMasterDao.getLeadMasterByNormalizedMobile(norm) else null
+                val scope = currentAccessScope()
+                val existing = if (norm.isNotBlank()) {
+                    leadMasterDao.getLeadMasterByNormalizedMobile(norm)
+                        ?.takeIf { LeadOwnershipPolicy.isLeadVisible(it, scope) }
+                } else null
                 if (existing != null) {
                     return@withContext Result.success(existing)
                 }
+
+                val (resolvedSalesOwnerId, resolvedPresalesOwnerId) = LeadOwnershipPolicy.defaultOwnersForNewLead(
+                    authState = authRepository.authState.value,
+                    explicitSalesOwnerId = salesOwnerId,
+                    explicitPresalesOwnerId = presalesOwnerId
+                )
 
                 val defaultStageId = stageId ?: leadStageDao.getAllLeadStages().firstOrNull()?.id ?: 1L
                 val defaultStatusId = statusId ?: leadStatusDao.getAllLeadStatuses().firstOrNull()?.id ?: 1L
@@ -289,8 +392,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     normalizedMobile = norm,
                     fkLeadStatus = defaultStatusId,
                     fkLeadStage = defaultStageId,
-                    fkPresalesOwner = presalesOwnerId,
-                    fkSalesOwner = salesOwnerId,
+                    fkPresalesOwner = resolvedPresalesOwnerId,
+                    fkSalesOwner = resolvedSalesOwnerId,
                     leadSource = sourceName?.trim()?.ifBlank { null },
                     fkLeadSource = sourceId,
                     createdAt = now,
@@ -526,12 +629,14 @@ class LeadMasterRepositoryImpl @Inject constructor(
         syncMutex.withLock {
             val now = nowIsoUtc()
             val tempId = nextLocalTempId()
+            val resolvedAssigneeId = assigneeId?.trim()?.takeIf { it.isNotBlank() }
+                ?: currentAuthenticatedUserId()
             val localTask = LeadTaskEntity(
                 id = tempId,
                 leadId = leadId,
-                taskType = taskType,
+                taskType = taskType.trim().ifBlank { "call" },
                 title = title.trim(),
-                fkAssignee = assigneeId,
+                fkAssignee = resolvedAssigneeId,
                 dueAt = dueAtIso,
                 status = "pending",
                 outcome = "",
@@ -736,6 +841,18 @@ class LeadMasterRepositoryImpl @Inject constructor(
     override suspend fun syncAllCrmData(forceFull: Boolean): Result<Int> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             try {
+                // 0. Ensure auth session/profile is resolved before scoping remote queries
+                if (authRepository.authState.value is AuthSessionState.Loading) {
+                    if (authRepository.ensureValidSession()) {
+                        authRepository.refreshUserProfile()
+                    }
+                }
+                val accessScope = LeadOwnershipPolicy.resolveScope(authRepository.authState.value)
+                if (accessScope is LeadAccessScope.None) {
+                    Log.i(TAG, "Skipping CRM sync: no active authenticated user profile.")
+                    return@withContext Result.success(0)
+                }
+
                 val now = nowIsoUtc()
                 // 1. Push pending local leads_master first (so child rows get authoritative remote lead_id)
                 pushPendingLeadsMasterLocked(now)
@@ -776,41 +893,65 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     }
                 }
 
-                // 3. Pull leads_master with SERVER-derived delta cursor (immune to phone clock skew)
-                val cursor = if (forceFull) null else leadMasterDao.getSyncCursor(CURSOR_LEADS_MASTER)
-                val sinceIso = cursor?.takeIf { it.lastUpdatedAt > 0L && !it.requiresFullSync }?.let {
-                    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-                    sdf.timeZone = TimeZone.getTimeZone("UTC")
-                    // 60s overlap window to avoid missing same-second writes
-                    sdf.format(Date((it.lastUpdatedAt - 60_000L).coerceAtLeast(0L)))
+                // 3. Pull leads_master scoped by user profile:
+                //    - Full-access roles (admin/manager/tech/superadmin): incremental delta sync of all leads.
+                //    - Regular reps: full owner-scoped snapshot (fk_sales_owner OR fk_presales_owner = userId)
+                //      with local stale-row pruning so reassigned or previously cached leads are removed.
+                val scopedOwnerId = (accessScope as? LeadAccessScope.OwnedBy)?.userId
+                val sinceIso = if (scopedOwnerId != null || forceFull) {
+                    null
+                } else {
+                    val cursor = leadMasterDao.getSyncCursor(CURSOR_LEADS_MASTER)
+                    cursor?.takeIf { it.lastUpdatedAt > 0L && !it.requiresFullSync }?.let {
+                        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+                        sdf.timeZone = TimeZone.getTimeZone("UTC")
+                        // 60s overlap window to avoid missing same-second writes
+                        sdf.format(Date((it.lastUpdatedAt - 60_000L).coerceAtLeast(0L)))
+                    }
                 }
 
                 val remoteLeadsRes = supabaseService.fetchAllLeadsMasterPaginated(
                     sinceUpdatedAt = sinceIso,
+                    ownerUserId = scopedOwnerId,
                     pageSize = SYNC_PAGE_SIZE,
                     maxPages = SYNC_MAX_PAGES
                 )
                 val syncedLeadsCount = if (remoteLeadsRes.isSuccess) {
                     val remoteLeads = remoteLeadsRes.getOrDefault(emptyList())
                     val hitPaginationCap = remoteLeads.size >= (SYNC_PAGE_SIZE * SYNC_MAX_PAGES).toInt()
-                    if (remoteLeads.isNotEmpty()) {
+                    val remoteIdSet = remoteLeads.map { it.id }.toSet()
+                    var insertedEntities: List<LeadMasterEntity> = emptyList()
+
+                    database.withTransaction {
                         val pendingIds = leadMasterDao.getPendingLeadsMaster().map { it.id }.toSet()
                         val entities = remoteLeads
                             .filter { it.id !in pendingIds }
                             .map { LeadMasterEntity.fromRemote(it, syncStatus = "SYNCED") }
                         if (entities.isNotEmpty()) {
                             leadMasterDao.insertLeadsMaster(entities)
-                            try {
-                                contactRingtoneSyncManager.syncAllLeadsToContacts(entities)
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Contact ringtone sync warning: ${e.message}")
+                            insertedEntities = entities
+                        }
+                        // For owner-scoped reps, prune synced local leads no longer assigned to them
+                        // (reassigned on server or left over from pre-scoping app versions).
+                        if (scopedOwnerId != null && !hitPaginationCap) {
+                            val staleIds = leadMasterDao.getSyncedLeadIds().filter { it !in remoteIdSet }
+                            staleIds.chunked(500).forEach { chunk ->
+                                leadMasterDao.deleteLeadsByIds(chunk)
                             }
                         }
                     }
-                    // Advance cursor strictly from server MAX(updated_at), never a skewed local clock;
-                    // do not advance past a truncated batch.
+
+                    if (insertedEntities.isNotEmpty()) {
+                        try {
+                            contactRingtoneSyncManager.syncAllLeadsToContacts(insertedEntities)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Contact ringtone sync warning: ${e.message}")
+                        }
+                    }
+
+                    // Advance delta cursor for full-access syncs from server MAX(updated_at)
                     val maxServerTs = remoteLeads.mapNotNull { parseServerTimestampMillis(it.updatedAt) }.maxOrNull()
-                    if (!hitPaginationCap && maxServerTs != null) {
+                    if (scopedOwnerId == null && !hitPaginationCap && maxServerTs != null) {
                         val nowMs = System.currentTimeMillis()
                         leadMasterDao.upsertSyncCursor(
                             SyncCursorEntity(
@@ -827,10 +968,18 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 } else 0
 
                 // 4. Pull child tables without clobbering pending local rows
+                val currentUserId = currentAuthenticatedUserId()
                 val pendingTaskIds = leadTaskDao.getPendingSyncTasks().map { it.id }.toSet()
-                supabaseService.fetchLeadTasks(limit = 500).getOrNull()?.let { list ->
-                    val entities = list.map { LeadTaskEntity.fromRemote(it) }.filter { it.id !in pendingTaskIds }
-                    if (entities.isNotEmpty()) leadTaskDao.insertTasks(entities)
+                if (currentUserId != null) {
+                    supabaseService.fetchLeadTasks(assigneeId = currentUserId, limit = 500).getOrNull()?.let { list ->
+                        val entities = list
+                            .map { LeadTaskEntity.fromRemote(it) }
+                            .filter { it.id !in pendingTaskIds && isTaskAssignedToUser(it, currentUserId) }
+                        database.withTransaction {
+                            leadTaskDao.deleteSyncedTasksNotAssignedTo(currentUserId)
+                            if (entities.isNotEmpty()) leadTaskDao.insertTasks(entities)
+                        }
+                    }
                 }
 
                 val pendingNoteIds = leadNoteDao.getPendingSyncNotes().map { it.id }.toSet()

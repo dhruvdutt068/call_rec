@@ -184,6 +184,8 @@ class AuthRepositoryImpl @Inject constructor(
                 )
             }
 
+            // Fresh sign-in: clear any cached CRM tables from a prior session/account before activating this user
+            clearCachedCrmData()
             _authState.value = authenticatedState
             // Fresh sign-in: sync local device prefs strictly from this user's profile (clearing stale values from any previous rep)
             firestoreService.saveDeviceOwnerName(authenticatedState.fullName)

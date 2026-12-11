@@ -306,6 +306,12 @@ class ContactRingtoneSyncTest {
         override suspend fun getLeadMasterById(id: Long): LeadMasterEntity? = leads.find { it.id == id }
         override fun getLeadMasterByIdFlow(id: Long): Flow<LeadMasterEntity?> = flowOf(leads.find { it.id == id })
         override fun getAllLeadsMasterFlow(): Flow<List<LeadMasterEntity>> = flowOf(leads)
+        override fun getLeadsMasterForOwnerFlow(userId: String): Flow<List<LeadMasterEntity>> = flowOf(
+            leads.filter {
+                it.fkSalesOwner?.equals(userId, ignoreCase = true) == true ||
+                    it.fkPresalesOwner?.equals(userId, ignoreCase = true) == true
+            }
+        )
         override suspend fun getAllLeadsMaster(): List<LeadMasterEntity> = leads
         override fun getLeadsMasterByStageFlow(stageId: Long): Flow<List<LeadMasterEntity>> = flowOf(leads.filter { it.fkLeadStage == stageId })
         override suspend fun getLeadsMasterByStage(stageId: Long): List<LeadMasterEntity> = leads.filter { it.fkLeadStage == stageId }
@@ -321,6 +327,17 @@ class ContactRingtoneSyncTest {
         override suspend fun getLeadMasterByNormalizedMobile(normalized: String): LeadMasterEntity? = leads.find { it.normalizedMobile == normalized }
         override fun getLeadMasterByNormalizedMobileFlow(normalized: String): Flow<LeadMasterEntity?> = flowOf(leads.find { it.normalizedMobile == normalized })
         override suspend fun searchLeadsMaster(escapedQuery: String, limit: Int): List<LeadMasterEntity> = leads.take(limit)
+        override suspend fun searchLeadsMasterForOwner(userId: String, escapedQuery: String, limit: Int): List<LeadMasterEntity> =
+            leads.filter {
+                it.fkSalesOwner?.equals(userId, ignoreCase = true) == true ||
+                    it.fkPresalesOwner?.equals(userId, ignoreCase = true) == true
+            }.take(limit)
+        override suspend fun getSyncedLeadIds(): List<Long> =
+            leads.filter { it.syncStatus == "SYNCED" && !it.isLocalOnly }.map { it.id }
+        override suspend fun deleteLeadsByIds(ids: List<Long>) {
+            val idSet = ids.toSet()
+            leads.removeAll { it.id in idSet }
+        }
         override suspend fun getSyncCursor(entityType: String): com.example.callog.data.local.entity.SyncCursorEntity? = null
         override suspend fun upsertSyncCursor(cursor: com.example.callog.data.local.entity.SyncCursorEntity) {}
         override suspend fun deleteSyncCursor(entityType: String) {}

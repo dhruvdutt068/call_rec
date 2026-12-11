@@ -1,29 +1,29 @@
 package com.example.callog.presentation.screens.crm
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.callog.presentation.components.GlassyCard
+import com.example.callog.domain.model.AuthSessionState
+import com.example.callog.domain.model.LeadOwnershipPolicy
+import com.example.callog.domain.model.LeadOwnershipTab
+import com.example.callog.presentation.components.*
 import com.example.callog.presentation.screens.analytics.AnalyticsScreen
 import com.example.callog.presentation.screens.dashboard.DashboardScreen
 import com.example.callog.presentation.screens.meetings.MeetingListScreen
@@ -36,13 +36,14 @@ enum class CrmSubTab(
     val title: String,
     val icon: ImageVector
 ) {
-    PIPELINE("Pipeline", Icons.Default.FilterList),
+    PIPELINE("Pipeline", Icons.Default.ViewKanban),
     OVERVIEW("Overview", Icons.Default.Dashboard),
     TASKS("Tasks", Icons.Default.CheckCircle),
     MEETINGS("Meetings", Icons.Default.Event),
     ANALYTICS("Analytics", Icons.Default.BarChart)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CrmHubScreen(
     callViewModel: CallViewModel,
@@ -55,78 +56,79 @@ fun CrmHubScreen(
     onMeetingClick: (String) -> Unit,
     onContactClick: ((String) -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
+    onSettingsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedSubTab by remember { mutableStateOf(CrmSubTab.PIPELINE) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    Column(
+    LaunchedEffect(Unit) {
+        callViewModel.crmUpdateFeedback.collect { feedback ->
+            snackbarHostState.showSnackbar(
+                message = feedback.message,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Slate950)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top Header Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Slate900)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (onMenuClick != null) {
-                    IconButton(onClick = onMenuClick) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Standardized inset-safe Top Bar
+            AllSetTopBar(
+                title = "AllSet CRM",
+                subtitle = "Leads, Tasks & Pipeline",
+                onMenuClick = onMenuClick,
+                showBottomDivider = false,
+                actions = {
+                    IconButton(
+                        onClick = onViewAllLogsClick,
+                        modifier = Modifier.size(AllSetSpacing.minTouchTarget)
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Menu,
-                            contentDescription = "Menu",
-                            tint = Slate300
+                            imageVector = Icons.Default.History,
+                            contentDescription = "Recent Calls",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (onSettingsClick != null) {
+                        IconButton(
+                            onClick = onSettingsClick,
+                            modifier = Modifier.size(AllSetSpacing.minTouchTarget)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Settings",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = "CRM Workspace",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate50
-                )
-            }
+            )
 
-            IconButton(onClick = onViewAllLogsClick) {
-                Icon(
-                    imageVector = Icons.Default.History,
-                    contentDescription = "Call Logs",
-                    tint = Teal300
-                )
-            }
-        }
-
-        // Top Scrollable TabRow for CRM sub-features
-        Surface(
-            color = Slate900,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            ScrollableTabRow(
+            // Crisp accessible SecondaryScrollableTabRow
+            SecondaryScrollableTabRow(
                 selectedTabIndex = selectedSubTab.ordinal,
-                containerColor = Slate900,
-                contentColor = Slate50,
-                edgePadding = 12.dp,
-                indicator = { tabPositions ->
-                    if (selectedSubTab.ordinal < tabPositions.size) {
-                        TabRowDefaults.SecondaryIndicator(
-                            Modifier.tabIndicatorOffset(tabPositions[selectedSubTab.ordinal]),
-                            color = AllSetBlue
-                        )
-                    }
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.primary,
+                edgePadding = AllSetSpacing.md,
+                divider = {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
                 }
             ) {
-                CrmSubTab.values().forEach { tab ->
+                CrmSubTab.entries.forEach { tab ->
                     val isSelected = selectedSubTab == tab
                     Tab(
                         selected = isSelected,
                         onClick = { selectedSubTab = tab },
+                        selectedContentColor = MaterialTheme.colorScheme.primary,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         text = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -135,62 +137,73 @@ fun CrmHubScreen(
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = if (isSelected) AllSetLavender else Slate400
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = tab.title,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) Slate50 else Slate400
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
                                 )
                             }
                         }
                     )
                 }
             }
-        }
 
-        // Sub-screen content
-        Box(modifier = Modifier.fillMaxSize()) {
-            when (selectedSubTab) {
-                CrmSubTab.PIPELINE -> {
-                    PipelineBoardScreen(
-                        callViewModel = callViewModel,
-                        onContactClick = onContactClick,
-                        onCreateLeadClick = {
-                            // Can switch to tasks or trigger lead creation
-                        }
-                    )
-                }
-                CrmSubTab.OVERVIEW -> {
-                    DashboardScreen(
-                        callViewModel = callViewModel,
-                        analyticsViewModel = analyticsViewModel,
-                        onViewAllLogsClick = onViewAllLogsClick,
-                        onCallClick = onCallClick
-                    )
-                }
-                CrmSubTab.TASKS -> {
-                    TaskListScreen(
-                        onCreateTaskClick = onCreateTaskClick,
-                        onTaskClick = onTaskClick,
-                        viewModel = callViewModel
-                    )
-                }
-                CrmSubTab.MEETINGS -> {
-                    MeetingListScreen(
-                        onScheduleMeetingClick = onScheduleMeetingClick,
-                        onMeetingClick = onMeetingClick,
-                        viewModel = callViewModel
-                    )
-                }
-                CrmSubTab.ANALYTICS -> {
-                    AnalyticsScreen(
-                        viewModel = analyticsViewModel
-                    )
+            // Embedded sub-screen content (zero duplicate top bars or competing FABs)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                when (selectedSubTab) {
+                    CrmSubTab.PIPELINE -> {
+                        PipelineBoardScreen(
+                            callViewModel = callViewModel,
+                            onContactClick = onContactClick
+                        )
+                    }
+                    CrmSubTab.OVERVIEW -> {
+                        DashboardScreen(
+                            callViewModel = callViewModel,
+                            analyticsViewModel = analyticsViewModel,
+                            onViewAllLogsClick = onViewAllLogsClick,
+                            onCallClick = onCallClick
+                        )
+                    }
+                    CrmSubTab.TASKS -> {
+                        TaskListScreen(
+                            onCreateTaskClick = onCreateTaskClick,
+                            onTaskClick = onTaskClick,
+                            isEmbedded = true,
+                            viewModel = callViewModel
+                        )
+                    }
+                    CrmSubTab.MEETINGS -> {
+                        MeetingListScreen(
+                            onScheduleMeetingClick = onScheduleMeetingClick,
+                            onMeetingClick = onMeetingClick,
+                            isEmbedded = true,
+                            viewModel = callViewModel
+                        )
+                    }
+                    CrmSubTab.ANALYTICS -> {
+                        AnalyticsScreen(
+                            viewModel = analyticsViewModel,
+                            isEmbedded = true
+                        )
+                    }
                 }
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp)
+        )
     }
 }
 
@@ -198,7 +211,7 @@ data class PipelineStage(
     val id: String,
     val name: String,
     val icon: ImageVector,
-    val color: androidx.compose.ui.graphics.Color
+    val color: Color
 )
 
 data class PipelineDeal(
@@ -209,7 +222,7 @@ data class PipelineDeal(
     val phoneNumber: String,
     val dealAmount: String,
     val stageId: String,
-    val priority: String, // HIGH, MEDIUM, LOW
+    val priority: String,
     val lastCallTime: String,
     val leadMasterId: Long? = null
 )
@@ -225,22 +238,45 @@ fun PipelineBoardScreen(
     val crmLookups by callViewModel.crmLookups.collectAsState()
     val leadSummaries by callViewModel.leadMasterSummaries.collectAsState()
     val isCrmLoading by callViewModel.isCrmLoading.collectAsState()
+    val authState by callViewModel.authState.collectAsState()
+    val extended = AllSetTheme.colors
 
-    var showCreateLeadDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        callViewModel.loadCrmPipeline()
+    val authenticatedUser = authState as? AuthSessionState.Authenticated
+    val currentUserId = authenticatedUser?.userId.orEmpty()
+    val hasFullAccess = remember(authenticatedUser?.roles) {
+        authenticatedUser?.let { LeadOwnershipPolicy.hasFullLeadAccess(it.roles) } == true
+    }
+    val isPresalesOnly = remember(authenticatedUser?.roles) {
+        authenticatedUser?.let { LeadOwnershipPolicy.isPresalesOnly(it.roles) } == true
     }
 
-    val stages = remember(crmLookups.stages) {
+    var selectedOwnershipTab by remember(currentUserId) { mutableStateOf(LeadOwnershipTab.ALL) }
+    var showCreateLeadDialog by remember { mutableStateOf(false) }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
+
+    LaunchedEffect(currentUserId) {
+        if (currentUserId.isNotBlank()) {
+            callViewModel.loadCrmPipeline()
+        }
+    }
+
+    val stages = remember(crmLookups.stages, extended.isDark) {
         if (crmLookups.stages.isNotEmpty()) {
             val stageColors = listOf(
-                Color(0xFF4A4FD8), Color(0xFF45C79A), Color(0xFFF4B544),
-                Color(0xFFB8BCFF), Color(0xFF10B981), Color(0xFF8B5CF6), Color(0xFFEC4899)
+                extended.callOutgoing.content,
+                extended.callIncoming.content,
+                extended.leadWarm.content,
+                extended.leadCustomer.content,
+                extended.leadCold.content,
+                extended.leadVip.content
             )
             val stageIcons = listOf(
-                Icons.Default.FiberNew, Icons.Default.PhoneCallback, Icons.Default.Stars,
-                Icons.Default.Description, Icons.Default.CheckCircle, Icons.Default.Assignment
+                Icons.Default.FiberNew,
+                Icons.Default.PhoneCallback,
+                Icons.Default.Stars,
+                Icons.Default.Description,
+                Icons.Default.CheckCircle,
+                Icons.Default.Assignment
             )
             crmLookups.stages.mapIndexed { idx, st ->
                 PipelineStage(
@@ -252,7 +288,7 @@ fun PipelineBoardScreen(
             }
         } else {
             listOf(
-                PipelineStage("1", "Initial Contact", Icons.Default.FiberNew, Color(0xFF4A4FD8))
+                PipelineStage("1", "Initial Contact", Icons.Default.FiberNew, extended.callOutgoing.content)
             )
         }
     }
@@ -264,7 +300,6 @@ fun PipelineBoardScreen(
         }
     }
 
-    // Pre-index contacts once in O(M) so lead matching is O(1) per lead (avoids O(N*M) main-thread ANR)
     val contactsByNormalizedPhone = remember(contacts) {
         buildMap<String, com.example.callog.data.provider.ContactDto>(contacts.size) {
             for (c in contacts) {
@@ -278,9 +313,18 @@ fun PipelineBoardScreen(
         }
     }
 
-    // Offline-first dynamic pipeline deals directly from Room leads_master
-    val deals = remember(leadSummaries, contactsByNormalizedPhone, stages) {
-        leadSummaries.map { summary ->
+    val salesLeadsCount = remember(leadSummaries, currentUserId) {
+        leadSummaries.count { LeadOwnershipPolicy.isSalesOwner(it.lead, currentUserId) }
+    }
+    val presalesLeadsCount = remember(leadSummaries, currentUserId) {
+        leadSummaries.count { LeadOwnershipPolicy.isPresalesOwner(it.lead, currentUserId) }
+    }
+    val tabFilteredSummaries = remember(leadSummaries, selectedOwnershipTab, currentUserId) {
+        LeadOwnershipPolicy.filterByOwnershipTab(leadSummaries, selectedOwnershipTab, currentUserId)
+    }
+
+    val deals = remember(tabFilteredSummaries, contactsByNormalizedPhone, stages) {
+        tabFilteredSummaries.map { summary ->
             val lm = summary.lead
             val formattedPhone = lm.formattedPhone().ifBlank { "No phone" }
             val norm = lm.normalizedMobile
@@ -315,54 +359,83 @@ fun PipelineBoardScreen(
         }
     }
 
-    val qualifiedCount = remember(leadSummaries) { leadSummaries.count { it.lead.requirementCaptured == true } }
-    val visitedCount = remember(leadSummaries) { leadSummaries.count { it.lead.visitStatus == true } }
+    val qualifiedCount = remember(tabFilteredSummaries) { tabFilteredSummaries.count { it.lead.requirementCaptured == true } }
+    val visitedCount = remember(tabFilteredSummaries) { tabFilteredSummaries.count { it.lead.visitStatus == true } }
 
     val activeStageDeals = remember(deals, selectedStageId) {
         deals.filter { it.stageId == selectedStageId }
     }
 
+    val heroTitle = when (selectedOwnershipTab) {
+        LeadOwnershipTab.ALL -> if (hasFullAccess) "All CRM Leads" else "My Assigned Leads"
+        LeadOwnershipTab.SALES -> "My Sales Leads"
+        LeadOwnershipTab.PRESALES -> "My Pre-Sales Leads"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AllSetSpacing.screenHorizontal, vertical = AllSetSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(AllSetSpacing.md)
     ) {
-        // Real Pipeline Summary Card (from leads_master)
-        GlassyCard(modifier = Modifier.fillMaxWidth()) {
+        // Pipeline Summary Hero Card
+        AllSetCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(AllSetSpacing.md)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "CRM Leads Master",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Slate400
+                        text = heroTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${leadSummaries.size} Leads",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Green500
+                        text = "${tabFilteredSummaries.size} Leads",
+                        style = CallogTypography.displayMetric,
+                        color = extended.success,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Qualified", style = MaterialTheme.typography.labelSmall, color = Slate400)
-                        Text("$qualifiedCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Slate50)
+                        Text(
+                            text = "Qualified",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "$qualifiedCount",
+                            style = MaterialTheme.typography.titleMedium.tabular(),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Visited", style = MaterialTheme.typography.labelSmall, color = Slate400)
-                        Text("$visitedCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AllSetLavender)
+                        Text(
+                            text = "Visited",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "$visitedCount",
+                            style = MaterialTheme.typography.titleMedium.tabular(),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                     FilledTonalIconButton(
-                        onClick = { showCreateLeadDialog = true }
+                        onClick = { showCreateLeadDialog = true },
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(Icons.Default.PersonAdd, contentDescription = "Create Lead")
                     }
@@ -374,25 +447,48 @@ fun PipelineBoardScreen(
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
-        // Horizontal Stages Selector
+        // Ownership Scope Tabs (All / Sales / Pre-Sales)
+        ExpressiveSegmentedButtonGroup(
+            options = listOf(
+                SegmentedOption(
+                    value = LeadOwnershipTab.ALL,
+                    label = "All",
+                    count = leadSummaries.size
+                ),
+                SegmentedOption(
+                    value = LeadOwnershipTab.SALES,
+                    label = if (hasFullAccess) "My Sales" else "Sales",
+                    count = salesLeadsCount
+                ),
+                SegmentedOption(
+                    value = LeadOwnershipTab.PRESALES,
+                    label = if (hasFullAccess) "My Pre-Sales" else "Pre-Sales",
+                    count = presalesLeadsCount
+                )
+            ),
+            selectedValue = selectedOwnershipTab,
+            onValueSelected = { selectedOwnershipTab = it }
+        )
+
+        // Stage Filter Pills
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(AllSetSpacing.sm)
         ) {
             stages.forEach { stage ->
                 val isSelected = selectedStageId == stage.id
                 val countInStage = deals.count { it.stageId == stage.id }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) stage.color.copy(alpha = 0.2f) else Slate900,
-                    border = androidx.compose.foundation.BorderStroke(
+                    onClick = { selectedStageId = stage.id },
+                    shape = CallogShapes.interactive,
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
                         1.dp,
-                        if (isSelected) stage.color else Slate800
-                    ),
-                    modifier = Modifier.clickable { selectedStageId = stage.id }
+                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    )
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -402,25 +498,23 @@ fun PipelineBoardScreen(
                         Icon(
                             imageVector = stage.icon,
                             contentDescription = null,
-                            tint = if (isSelected) stage.color else Slate400,
+                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = stage.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) Slate50 else Slate300
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                         )
                         Surface(
                             shape = CircleShape,
-                            color = if (isSelected) stage.color else Slate800,
-                            modifier = Modifier.padding(start = 2.dp)
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Text(
                                 text = "$countInStage",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) Color.Black else Slate300,
+                                style = CallogTypography.statusLabel.tabular(),
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -437,26 +531,35 @@ fun PipelineBoardScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = if (leadSummaries.isEmpty()) "No leads synced yet. Tap + to create one or sync." else "No leads in this stage yet",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Slate400
-                    )
-                    OutlinedButton(onClick = { showCreateLeadDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Create Lead")
-                    }
-                }
+                AllSetEmptyState(
+                    icon = Icons.Default.FilterList,
+                    title = when {
+                        tabFilteredSummaries.isEmpty() && selectedOwnershipTab == LeadOwnershipTab.SALES -> "No Sales Leads"
+                        tabFilteredSummaries.isEmpty() && selectedOwnershipTab == LeadOwnershipTab.PRESALES -> "No Pre-Sales Leads"
+                        tabFilteredSummaries.isEmpty() -> "No Assigned Leads Yet"
+                        else -> "Stage Is Empty"
+                    },
+                    description = when {
+                        tabFilteredSummaries.isEmpty() && selectedOwnershipTab == LeadOwnershipTab.SALES ->
+                            "No leads are currently assigned to you as Sales Owner."
+                        tabFilteredSummaries.isEmpty() && selectedOwnershipTab == LeadOwnershipTab.PRESALES ->
+                            "No leads are currently assigned to you as Pre-Sales Owner."
+                        tabFilteredSummaries.isEmpty() ->
+                            "Create a new lead or sync cloud CRM data to populate your assigned pipeline."
+                        else ->
+                            "No leads are currently in this pipeline stage."
+                    },
+                    actionLabel = "Create Lead",
+                    onActionClick = { showCreateLeadDialog = true }
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
+                verticalArrangement = Arrangement.spacedBy(AllSetSpacing.listItemGap),
+                contentPadding = PaddingValues(bottom = AllSetSpacing.bottomBarClearance)
             ) {
                 items(activeStageDeals, key = { it.id }) { deal ->
                     PipelineDealCard(
@@ -465,7 +568,18 @@ fun PipelineBoardScreen(
                         onMoveStage = { newStageId ->
                             deal.leadMasterId?.let { lmId ->
                                 newStageId.toLongOrNull()?.let { stageLong ->
-                                    callViewModel.updateLeadStage(lmId, stageLong)
+                                    val oldStageName = stages.find { it.id == deal.stageId }?.name ?: "Current Stage"
+                                    val newStageName = stages.find { it.id == newStageId }?.name ?: "New Stage"
+                                    pendingConfirmation = PendingCrmUpdate(
+                                        title = "Confirm Stage Update",
+                                        description = "Review the pipeline stage change before updating CRM.",
+                                        changes = listOf(
+                                            CrmFieldChange("Lead", newValue = deal.contactName),
+                                            CrmFieldChange("Pipeline Stage", oldValue = oldStageName, newValue = newStageName)
+                                        ),
+                                        confirmButtonLabel = "Confirm Move",
+                                        onConfirm = { callViewModel.updateLeadStage(lmId, stageLong) }
+                                    )
                                 }
                             }
                         },
@@ -480,16 +594,23 @@ fun PipelineBoardScreen(
     }
 
     if (showCreateLeadDialog) {
+        val defaultToPresales = selectedOwnershipTab == LeadOwnershipTab.PRESALES ||
+            (selectedOwnershipTab == LeadOwnershipTab.ALL && isPresalesOnly)
         var leadName by remember { mutableStateOf("") }
         var leadPhone by remember { mutableStateOf("") }
         var leadSource by remember { mutableStateOf(crmLookups.leadSources.firstOrNull()?.name ?: "Android App") }
         var chosenStageId by remember { mutableStateOf(selectedStageId.toLongOrNull() ?: crmLookups.stages.firstOrNull()?.id) }
         var chosenStatusId by remember { mutableStateOf(crmLookups.statuses.firstOrNull()?.id) }
-        var chosenOwnerId by remember { mutableStateOf<String?>(null) }
+        var chosenOwnerId by remember {
+            mutableStateOf<String?>(if (!defaultToPresales && currentUserId.isNotBlank()) currentUserId else null)
+        }
+        var chosenPresalesOwnerId by remember {
+            mutableStateOf<String?>(if (defaultToPresales && currentUserId.isNotBlank()) currentUserId else null)
+        }
 
         AlertDialog(
             onDismissRequest = { showCreateLeadDialog = false },
-            title = { Text("New CRM Lead") },
+            title = { Text("New CRM Lead", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -497,6 +618,7 @@ fun PipelineBoardScreen(
                         onValueChange = { leadName = it },
                         label = { Text("Lead Name") },
                         singleLine = true,
+                        shape = CallogShapes.inputShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -505,6 +627,7 @@ fun PipelineBoardScreen(
                         label = { Text("Mobile Number") },
                         placeholder = { Text("+91 9876543210") },
                         singleLine = true,
+                        shape = CallogShapes.inputShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -512,10 +635,15 @@ fun PipelineBoardScreen(
                         onValueChange = { leadSource = it },
                         label = { Text("Lead Source") },
                         singleLine = true,
+                        shape = CallogShapes.inputShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (crmLookups.statuses.isNotEmpty()) {
-                        Text("Status", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        Text(
+                            "Status",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -530,7 +658,11 @@ fun PipelineBoardScreen(
                         }
                     }
                     if (crmLookups.teamMembers.isNotEmpty()) {
-                        Text("Sales Owner", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        Text(
+                            "Sales Owner",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -543,22 +675,63 @@ fun PipelineBoardScreen(
                                 )
                             }
                         }
+                        Text(
+                            "Pre-Sales Owner",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            crmLookups.teamMembers.forEach { member ->
+                                FilterChip(
+                                    selected = chosenPresalesOwnerId == member.id,
+                                    onClick = {
+                                        chosenPresalesOwnerId = if (chosenPresalesOwnerId == member.id) null else member.id
+                                    },
+                                    label = { Text(member.name) }
+                                )
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
                 Button(
                     enabled = leadName.isNotBlank() && leadPhone.filter { it.isDigit() }.length >= 7,
+                    shape = CallogShapes.buttonShape,
                     onClick = {
-                        callViewModel.createLeadMaster(
-                            name = leadName,
-                            phone = leadPhone,
-                            stageId = chosenStageId,
-                            statusId = chosenStatusId,
-                            sourceName = leadSource,
-                            salesOwnerId = chosenOwnerId
+                        val stageName = crmLookups.stages.find { it.id == chosenStageId }?.name
+                        val statusName = crmLookups.statuses.find { it.id == chosenStatusId }?.name
+                        val ownerName = crmLookups.teamMembers.find { it.id == chosenOwnerId }?.name
+                        val presalesOwnerName = crmLookups.teamMembers.find { it.id == chosenPresalesOwnerId }?.name
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm New CRM Lead",
+                            description = "Review the details below before creating this lead in CRM.",
+                            changes = buildList {
+                                add(CrmFieldChange("Lead Name", newValue = leadName.trim()))
+                                add(CrmFieldChange("Mobile Number", newValue = leadPhone.trim()))
+                                if (leadSource.isNotBlank()) add(CrmFieldChange("Lead Source", newValue = leadSource.trim()))
+                                if (!stageName.isNullOrBlank()) add(CrmFieldChange("Pipeline Stage", newValue = stageName))
+                                if (!statusName.isNullOrBlank()) add(CrmFieldChange("CRM Status", newValue = statusName))
+                                if (!ownerName.isNullOrBlank()) add(CrmFieldChange("Sales Owner", newValue = ownerName))
+                                if (!presalesOwnerName.isNullOrBlank()) add(CrmFieldChange("Pre-Sales Owner", newValue = presalesOwnerName))
+                            },
+                            confirmButtonLabel = "Confirm Create",
+                            onConfirm = {
+                                callViewModel.createLeadMaster(
+                                    name = leadName,
+                                    phone = leadPhone,
+                                    stageId = chosenStageId,
+                                    statusId = chosenStatusId,
+                                    sourceName = leadSource,
+                                    salesOwnerId = chosenOwnerId,
+                                    presalesOwnerId = chosenPresalesOwnerId
+                                )
+                                showCreateLeadDialog = false
+                            }
                         )
-                        showCreateLeadDialog = false
                     }
                 ) {
                     Text("Create")
@@ -566,9 +739,15 @@ fun PipelineBoardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreateLeadDialog = false }) { Text("Cancel") }
-            }
+            },
+            shape = CallogShapes.dialog
         )
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 }
 
 @Composable
@@ -581,14 +760,17 @@ fun PipelineDealCard(
     modifier: Modifier = Modifier
 ) {
     var showStageMenu by remember { mutableStateOf(false) }
+    val colors = AllSetTheme.colors
+    val priorityPair = colors.leadStatusPair(deal.priority)
 
-    GlassyCard(
-        modifier = modifier,
-        onClick = onClick
+    AllSetCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = onClick,
+        contentPadding = PaddingValues(AllSetSpacing.md)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -598,18 +780,22 @@ fun PipelineDealCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = deal.contactName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Slate50,
+                        style = CallogTypography.entityName,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = deal.company,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Slate400
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -619,25 +805,29 @@ fun PipelineDealCard(
                         Box {
                             TextButton(
                                 onClick = { showStageMenu = true },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = "Stage ▾",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AllSetLavender
+                                    text = "Move ▾",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             DropdownMenu(
                                 expanded = showStageMenu,
-                                onDismissRequest = { showStageMenu = false },
-                                modifier = Modifier.background(Slate900)
+                                onDismissRequest = { showStageMenu = false }
                             ) {
                                 availableStages.forEach { targetStage ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(
                                                 text = targetStage.name,
-                                                color = if (targetStage.id == deal.stageId) AllSetLavender else Slate100
+                                                fontWeight = if (targetStage.id == deal.stageId) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (targetStage.id == deal.stageId) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
                                             )
                                         },
                                         onClick = {
@@ -652,49 +842,37 @@ fun PipelineDealCard(
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = when (deal.priority) {
-                            "HIGH" -> Red500.copy(alpha = 0.2f)
-                            "MEDIUM" -> Amber500.copy(alpha = 0.2f)
-                            else -> Slate700
-                        }
-                    ) {
-                        Text(
-                            text = deal.priority,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = when (deal.priority) {
-                                "HIGH" -> Red500
-                                "MEDIUM" -> Amber500
-                                else -> Slate300
-                            },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    AllSetStatusPill(
+                        label = deal.priority,
+                        colors = priorityPair
+                    )
                 }
             }
 
-            HorizontalDivider(color = Slate800)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
-                        imageVector = Icons.Default.MonetizationOn,
+                        imageVector = Icons.Default.CheckCircleOutline,
                         contentDescription = null,
-                        tint = Green500,
+                        tint = colors.success,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = deal.dealAmount,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Green500
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.success,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -704,22 +882,23 @@ fun PipelineDealCard(
                 ) {
                     Text(
                         text = deal.lastCallTime,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Slate400
+                        style = CallogTypography.denseData,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
 
-                    IconButton(
+                    FilledTonalIconButton(
                         onClick = onCallClick,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(AllSetBlue.copy(alpha = 0.2f))
+                        modifier = Modifier.size(44.dp),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colors.callIncoming.container,
+                            contentColor = colors.callIncoming.content
+                        )
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Phone,
-                            contentDescription = "Call",
-                            tint = AllSetBlue,
-                            modifier = Modifier.size(16.dp)
+                            imageVector = Icons.Default.Call,
+                            contentDescription = "Call ${deal.contactName}",
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

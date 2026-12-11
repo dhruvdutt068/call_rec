@@ -30,6 +30,16 @@ interface LeadMasterDao {
     @Query("SELECT * FROM leads_master ORDER BY updatedAt DESC")
     fun getAllLeadsMasterFlow(): Flow<List<LeadMasterEntity>>
 
+    @Query(
+        """
+        SELECT * FROM leads_master
+        WHERE LOWER(COALESCE(fkSalesOwner, '')) = LOWER(:userId)
+           OR LOWER(COALESCE(fkPresalesOwner, '')) = LOWER(:userId)
+        ORDER BY updatedAt DESC
+        """
+    )
+    fun getLeadsMasterForOwnerFlow(userId: String): Flow<List<LeadMasterEntity>>
+
     @Query("SELECT * FROM leads_master ORDER BY updatedAt DESC")
     suspend fun getAllLeadsMaster(): List<LeadMasterEntity>
 
@@ -142,6 +152,26 @@ interface LeadMasterDao {
         """
     )
     suspend fun searchLeadsMaster(escapedQuery: String, limit: Int = 50): List<LeadMasterEntity>
+
+    @Query(
+        """
+        SELECT * FROM leads_master
+        WHERE (LOWER(COALESCE(fkSalesOwner, '')) = LOWER(:userId)
+               OR LOWER(COALESCE(fkPresalesOwner, '')) = LOWER(:userId))
+          AND (LOWER(COALESCE(leadName, '')) LIKE '%' || LOWER(:escapedQuery) || '%' ESCAPE '\'
+               OR normalizedMobile LIKE '%' || :escapedQuery || '%' ESCAPE '\'
+               OR LOWER(COALESCE(leadSource, '')) LIKE '%' || LOWER(:escapedQuery) || '%' ESCAPE '\')
+        ORDER BY updatedAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchLeadsMasterForOwner(userId: String, escapedQuery: String, limit: Int = 50): List<LeadMasterEntity>
+
+    @Query("SELECT id FROM leads_master WHERE syncStatus = 'SYNCED' AND isLocalOnly = 0")
+    suspend fun getSyncedLeadIds(): List<Long>
+
+    @Query("DELETE FROM leads_master WHERE id IN (:ids)")
+    suspend fun deleteLeadsByIds(ids: List<Long>)
 
     @Query("DELETE FROM sync_cursors WHERE entityType = :entityType")
     suspend fun deleteSyncCursor(entityType: String)

@@ -27,6 +27,7 @@ import com.example.callog.data.local.entity.SyncLogEntity
 import com.example.callog.data.local.dao.SyncLogDao
 import com.example.callog.domain.service.SyncManager
 import com.example.callog.core.diagnostics.DeveloperLogger
+import com.example.callog.presentation.components.CrmUpdateFeedback
 
 @HiltViewModel
 class CallViewModel @Inject constructor(
@@ -55,7 +56,8 @@ class CallViewModel @Inject constructor(
     private val conversationRepository: com.example.callog.domain.repository.ConversationRepository,
     private val callSessionManager: com.example.callog.domain.service.CallSessionManager,
     private val authRepository: com.example.callog.domain.repository.AuthRepository,
-    private val leadMasterRepository: com.example.callog.domain.repository.LeadMasterRepository
+    private val leadMasterRepository: com.example.callog.domain.repository.LeadMasterRepository,
+    private val postCallPreferences: com.example.callog.core.config.PostCallPreferences
 ) : ViewModel() {
 
     val activeCallSession: StateFlow<com.example.callog.domain.call.CallSessionState?> = callSessionManager.activeCallSession
@@ -63,6 +65,15 @@ class CallViewModel @Inject constructor(
 
     private val _pendingNavigationKey = kotlinx.coroutines.flow.MutableStateFlow<com.example.callog.presentation.navigation3.Nav3Key?>(null)
     val pendingNavigationKey: StateFlow<com.example.callog.presentation.navigation3.Nav3Key?> = _pendingNavigationKey.asStateFlow()
+
+    private val _crmUpdateFeedback = MutableSharedFlow<CrmUpdateFeedback>(extraBufferCapacity = 4)
+    val crmUpdateFeedback: SharedFlow<CrmUpdateFeedback> = _crmUpdateFeedback.asSharedFlow()
+
+    val postCallCrmEnabled: StateFlow<Boolean> = postCallPreferences.isEnabledFlow
+
+    fun setPostCallCrmEnabled(enabled: Boolean) {
+        postCallPreferences.setPostCallCrmEnabled(enabled)
+    }
 
     fun handleDeepLink(uri: android.net.Uri?) {
         if (uri == null) return
@@ -866,6 +877,12 @@ class CallViewModel @Inject constructor(
     }
 
     // --- CRM Pipeline, Tasks & Consultations Integration (Offline-First leads_master) ---
+    val authState: StateFlow<com.example.callog.domain.model.AuthSessionState> = authRepository.authState
+
+    val currentUserId: StateFlow<String?> = authRepository.authState
+        .map { (it as? com.example.callog.domain.model.AuthSessionState.Authenticated)?.userId?.takeIf { id -> id.isNotBlank() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val crmLookups: StateFlow<com.example.callog.domain.model.CrmLookups> = leadMasterRepository.observeLookups()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.callog.domain.model.CrmLookups())
 
@@ -921,15 +938,26 @@ class CallViewModel @Inject constructor(
             val result = leadMasterRepository.updateLeadStage(leadId, newStageId)
             if (result.isSuccess) {
                 DeveloperLogger.success("CRM_STAGE_UPDATED", "Lead $leadId moved to stage $newStageId")
+                _crmUpdateFeedback.tryEmit(CrmUpdateFeedback("Lead stage updated"))
             } else {
                 DeveloperLogger.warning("CRM_STAGE_UPDATE_FAILED", "Failed updating stage for lead $leadId: ${result.exceptionOrNull()?.message}")
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(result.exceptionOrNull()?.message ?: "Failed to update stage", isError = true)
+                )
             }
         }
     }
 
     fun updateLeadStatus(leadId: Long, newStatusId: Long) {
         viewModelScope.launch {
-            leadMasterRepository.updateLeadStatus(leadId, newStatusId)
+            val result = leadMasterRepository.updateLeadStatus(leadId, newStatusId)
+            if (result.isSuccess) {
+                _crmUpdateFeedback.tryEmit(CrmUpdateFeedback("Lead status updated"))
+            } else {
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(result.exceptionOrNull()?.message ?: "Failed to update status", isError = true)
+                )
+            }
         }
     }
 
@@ -940,6 +968,7 @@ class CallViewModel @Inject constructor(
         statusId: Long? = null,
         sourceName: String? = null,
         salesOwnerId: String? = null,
+        presalesOwnerId: String? = null,
         onResult: (Long?) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -949,8 +978,16 @@ class CallViewModel @Inject constructor(
                 stageId = stageId,
                 statusId = statusId,
                 sourceName = sourceName,
-                salesOwnerId = salesOwnerId
+                salesOwnerId = salesOwnerId,
+                presalesOwnerId = presalesOwnerId
             )
+            if (res.isSuccess) {
+                _crmUpdateFeedback.tryEmit(CrmUpdateFeedback("CRM lead created"))
+            } else {
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to create lead", isError = true)
+                )
+            }
             onResult(res.getOrNull()?.id)
         }
     }
@@ -964,13 +1001,20 @@ class CallViewModel @Inject constructor(
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
-            leadMasterRepository.createTask(
+            val res = leadMasterRepository.createTask(
                 leadId = leadId,
                 title = title,
                 taskType = taskType,
                 dueAtIso = dueAtIso,
                 assigneeId = assigneeId
             )
+            if (res.isSuccess) {
+                _crmUpdateFeedback.tryEmit(CrmUpdateFeedback("CRM task created"))
+            } else {
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to create task", isError = true)
+                )
+            }
             onDone()
         }
     }
@@ -978,7 +1022,16 @@ class CallViewModel @Inject constructor(
     fun toggleCrmTask(taskId: Long, completed: Boolean, outcome: String = "") {
         viewModelScope.launch {
             val repName = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
-            leadMasterRepository.toggleTaskCompletion(taskId, completed, outcome, repName)
+            val res = leadMasterRepository.toggleTaskCompletion(taskId, completed, outcome, repName)
+            if (res.isSuccess) {
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(if (completed) "Task marked completed" else "Task reopened")
+                )
+            } else {
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update task", isError = true)
+                )
+            }
         }
     }
 
@@ -993,7 +1046,7 @@ class CallViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             val repName = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
-            leadMasterRepository.scheduleConsultation(
+            val res = leadMasterRepository.scheduleConsultation(
                 leadId = leadId,
                 scheduledAtIso = scheduledAtIso,
                 durationMinutes = durationMinutes,
@@ -1002,13 +1055,27 @@ class CallViewModel @Inject constructor(
                 consultantId = consultantId,
                 createdByName = repName
             )
+            if (res.isSuccess) {
+                _crmUpdateFeedback.tryEmit(CrmUpdateFeedback("Consultation scheduled"))
+            } else {
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to schedule consultation", isError = true)
+                )
+            }
             onDone()
         }
     }
 
     fun updateCrmConsultationOutcome(consultationId: Long, status: String, outcome: String) {
         viewModelScope.launch {
-            leadMasterRepository.updateConsultationOutcome(consultationId, status, outcome)
+            val res = leadMasterRepository.updateConsultationOutcome(consultationId, status, outcome)
+            if (res.isSuccess) {
+                _crmUpdateFeedback.tryEmit(CrmUpdateFeedback("Consultation updated"))
+            } else {
+                _crmUpdateFeedback.tryEmit(
+                    CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update consultation", isError = true)
+                )
+            }
         }
     }
 
