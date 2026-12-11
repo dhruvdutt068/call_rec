@@ -96,7 +96,7 @@ fun CallSimulatorScreen(
                         Text(
                             text = if (engineState.isRunning) "Simulation Active • ${engineState.currentCallState}" else "Ready to simulate calls",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (engineState.isRunning) Teal300 else Slate400
+                            color = if (engineState.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
@@ -109,7 +109,7 @@ fun CallSimulatorScreen(
                     if (engineState.isRunning) {
                         TextButton(
                             onClick = { simManager.cancelSimulation() },
-                            colors = ButtonDefaults.textButtonColors(contentColor = Red500)
+                            colors = ButtonDefaults.textButtonColors(contentColor = AllSetTheme.colors.danger)
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -166,7 +166,7 @@ fun CallSimulatorScreen(
             Text(
                 text = "Simulate realistic incoming and outgoing CRM interactions with rich caller data, ringtones, and multi-call line cards.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Slate400
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             LazyRow(
@@ -194,7 +194,7 @@ fun CallSimulatorScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Slate800)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .padding(4.dp)
                     ) {
                         val isIncoming = selectedDirection == CallDirection.INCOMING
@@ -203,7 +203,7 @@ fun CallSimulatorScreen(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { selectedDirection = CallDirection.INCOMING },
-                            color = if (isIncoming) Teal500 else Color.Transparent,
+                            color = if (isIncoming) MaterialTheme.colorScheme.primary else Color.Transparent,
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Row(
@@ -214,14 +214,14 @@ fun CallSimulatorScreen(
                                 Icon(
                                     imageVector = Icons.Default.CallReceived,
                                     contentDescription = null,
-                                    tint = if (isIncoming) Slate50 else Slate400,
+                                    tint = if (isIncoming) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Incoming Call",
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isIncoming) Slate50 else Slate400,
+                                    color = if (isIncoming) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -244,14 +244,14 @@ fun CallSimulatorScreen(
                                 Icon(
                                     imageVector = Icons.Default.CallMade,
                                     contentDescription = null,
-                                    tint = if (isOutgoing) Slate50 else Slate400,
+                                    tint = if (isOutgoing) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Outgoing Call",
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isOutgoing) Slate50 else Slate400,
+                                    color = if (isOutgoing) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -264,12 +264,12 @@ fun CallSimulatorScreen(
                         onValueChange = { callerName = it },
                         label = { Text(if (selectedDirection == CallDirection.INCOMING) "Caller Name" else "Recipient Name") },
                         placeholder = { Text("e.g. Sarah Connor") },
-                        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = Teal300) },
+                        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Teal300,
-                            unfocusedBorderColor = Slate700
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                         )
                     )
 
@@ -278,12 +278,12 @@ fun CallSimulatorScreen(
                         onValueChange = { phoneNumber = it },
                         label = { Text("Phone Number") },
                         placeholder = { Text("+1 (555) 000-1234") },
-                        leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = Teal300) },
+                        leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Teal300,
-                            unfocusedBorderColor = Slate700
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                         )
                     )
 
@@ -292,17 +292,17 @@ fun CallSimulatorScreen(
                         onValueChange = { companyName = it },
                         label = { Text("Company / Organization (Optional)") },
                         placeholder = { Text("e.g. Cyberdyne Systems") },
-                        leadingIcon = { Icon(Icons.Default.Business, contentDescription = null, tint = Teal300) },
+                        leadingIcon = { Icon(Icons.Default.Business, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Teal300,
-                            unfocusedBorderColor = Slate700
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                         )
                     )
 
                     // CRM Lead Status & Priority Pickers
-                    Text("CRM Lead Status", style = MaterialTheme.typography.labelMedium, color = Slate400)
+                    Text("CRM Lead Status", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -315,23 +315,23 @@ fun CallSimulatorScreen(
                                 label = { Text(status.name) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = when (status) {
-                                        LeadStatus.HOT -> Red500.copy(alpha = 0.25f)
-                                        LeadStatus.WARM -> Amber500.copy(alpha = 0.25f)
-                                        LeadStatus.COLD -> Teal300.copy(alpha = 0.25f)
-                                        else -> Slate700
+                                        LeadStatus.HOT -> AllSetTheme.colors.danger.copy(alpha = 0.25f)
+                                        LeadStatus.WARM -> AllSetTheme.colors.warning.copy(alpha = 0.25f)
+                                        LeadStatus.COLD -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
                                     },
                                     selectedLabelColor = when (status) {
-                                        LeadStatus.HOT -> Red500
-                                        LeadStatus.WARM -> Amber500
-                                        LeadStatus.COLD -> Teal300
-                                        else -> Slate50
+                                        LeadStatus.HOT -> AllSetTheme.colors.danger
+                                        LeadStatus.WARM -> AllSetTheme.colors.warning
+                                        LeadStatus.COLD -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onBackground
                                     }
                                 )
                             )
                         }
                     }
 
-                    Text("Lead Priority", style = MaterialTheme.typography.labelMedium, color = Slate400)
+                    Text("Lead Priority", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -343,15 +343,15 @@ fun CallSimulatorScreen(
                                 onClick = { selectedPriority = priority },
                                 label = { Text(priority.name) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = if (priority == LeadPriority.URGENT || priority == LeadPriority.HIGH) Amber500.copy(alpha = 0.25f) else Slate700,
-                                    selectedLabelColor = if (priority == LeadPriority.URGENT || priority == LeadPriority.HIGH) Amber500 else Slate50
+                                    selectedContainerColor = if (priority == LeadPriority.URGENT || priority == LeadPriority.HIGH) AllSetTheme.colors.warning.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant,
+                                    selectedLabelColor = if (priority == LeadPriority.URGENT || priority == LeadPriority.HIGH) AllSetTheme.colors.warning else MaterialTheme.colorScheme.onBackground
                                 )
                             )
                         }
                     }
 
                     // SIM Card Selector
-                    Text("SIM Card Route", style = MaterialTheme.typography.labelMedium, color = Slate400)
+                    Text("SIM Card Route", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -370,10 +370,10 @@ fun CallSimulatorScreen(
                                     .clickable { selectedSimSlot = index }
                                     .border(
                                         width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) Teal300 else Slate700,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                         shape = RoundedCornerShape(8.dp)
                                     ),
-                                color = if (isSelected) Teal500.copy(alpha = 0.15f) else Slate800
+                                color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -382,7 +382,7 @@ fun CallSimulatorScreen(
                                     Icon(
                                         imageVector = Icons.Default.SimCard,
                                         contentDescription = null,
-                                        tint = if (isSelected) Teal300 else Slate400,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -390,14 +390,14 @@ fun CallSimulatorScreen(
                                         text = sim.displayName.ifBlank { "SIM ${index + 1}" },
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) Slate50 else Slate300
+                                        color = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         }
                     }
 
-                    HorizontalDivider(color = Slate700, modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
 
                     // Automation Options
                     Row(
@@ -406,17 +406,17 @@ fun CallSimulatorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Auto-Answer Delay", fontWeight = FontWeight.SemiBold, color = Slate50)
+                            Text("Auto-Answer Delay", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
                             Text(
                                 text = if (enableAutoAnswer) "Answers automatically in ${autoAnswerSec.toInt()}s" else "Manual interactive answer on screen",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate400
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
                             checked = enableAutoAnswer,
                             onCheckedChange = { enableAutoAnswer = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Teal300, checkedTrackColor = Teal500)
+                            colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary, checkedTrackColor = MaterialTheme.colorScheme.primary)
                         )
                     }
 
@@ -426,7 +426,7 @@ fun CallSimulatorScreen(
                             onValueChange = { autoAnswerSec = it },
                             valueRange = 1f..10f,
                             steps = 8,
-                            colors = SliderDefaults.colors(thumbColor = Teal300, activeTrackColor = Teal500)
+                            colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary)
                         )
                     }
 
@@ -436,17 +436,17 @@ fun CallSimulatorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Auto-Hangup Duration", fontWeight = FontWeight.SemiBold, color = Slate50)
+                            Text("Auto-Hangup Duration", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
                             Text(
                                 text = if (enableAutoHangup) "Ends call after ${autoHangupSec.toInt()}s" else "Manual interactive hangup",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate400
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
                             checked = enableAutoHangup,
                             onCheckedChange = { enableAutoHangup = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Teal300, checkedTrackColor = Teal500)
+                            colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary, checkedTrackColor = MaterialTheme.colorScheme.primary)
                         )
                     }
 
@@ -456,7 +456,7 @@ fun CallSimulatorScreen(
                             onValueChange = { autoHangupSec = it },
                             valueRange = 5f..60f,
                             steps = 10,
-                            colors = SliderDefaults.colors(thumbColor = Teal300, activeTrackColor = Teal500)
+                            colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary)
                         )
                     }
 
@@ -466,13 +466,13 @@ fun CallSimulatorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Save to Room DB & Call Logs", fontWeight = FontWeight.SemiBold, color = Slate50)
-                            Text("Inserts CallEntity & SalesCallEntity upon wrap-up", style = MaterialTheme.typography.bodySmall, color = Slate400)
+                            Text("Save to Room DB & Call Logs", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+                            Text("Inserts CallEntity & SalesCallEntity upon wrap-up", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = recordToDatabase,
                             onCheckedChange = { recordToDatabase = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Teal300, checkedTrackColor = Teal500)
+                            colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary, checkedTrackColor = MaterialTheme.colorScheme.primary)
                         )
                     }
 
@@ -501,8 +501,8 @@ fun CallSimulatorScreen(
                             .height(52.dp),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selectedDirection == CallDirection.INCOMING) Teal500 else AllSetBlue,
-                            contentColor = Slate50
+                            containerColor = if (selectedDirection == CallDirection.INCOMING) MaterialTheme.colorScheme.primary else AllSetBlue,
+                            contentColor = MaterialTheme.colorScheme.onBackground
                         )
                     ) {
                         Icon(
@@ -548,10 +548,10 @@ private fun PresetSimulationCard(
             .clip(RoundedCornerShape(16.dp))
             .border(
                 width = if (isRunning) 2.dp else 1.dp,
-                color = if (isRunning) Teal300 else Slate700,
+                color = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                 shape = RoundedCornerShape(16.dp)
             ),
-        color = if (isRunning) Slate800 else Slate900.copy(alpha = 0.85f),
+        color = if (isRunning) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
         shape = RoundedCornerShape(16.dp)
     ) {
         Column(
@@ -572,9 +572,9 @@ private fun PresetSimulationCard(
                             .clip(CircleShape)
                             .background(
                                 when (preset.direction) {
-                                    CallDirection.INCOMING -> Teal500.copy(alpha = 0.2f)
+                                    CallDirection.INCOMING -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                                     CallDirection.OUTGOING -> AllSetBlue.copy(alpha = 0.2f)
-                                    else -> Slate700
+                                    else -> MaterialTheme.colorScheme.outlineVariant
                                 }
                             ),
                         contentAlignment = Alignment.Center
@@ -589,9 +589,9 @@ private fun PresetSimulationCard(
                             },
                             contentDescription = null,
                             tint = when (preset.direction) {
-                                CallDirection.INCOMING -> Teal300
+                                CallDirection.INCOMING -> MaterialTheme.colorScheme.primary
                                 CallDirection.OUTGOING -> AllSetLavender
-                                else -> Slate300
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             modifier = Modifier.size(18.dp)
                         )
@@ -600,9 +600,9 @@ private fun PresetSimulationCard(
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = when (preset.defaultLeadStatus) {
-                            LeadStatus.HOT -> Red500.copy(alpha = 0.2f)
-                            LeadStatus.WARM -> Amber500.copy(alpha = 0.2f)
-                            else -> Teal500.copy(alpha = 0.2f)
+                            LeadStatus.HOT -> AllSetTheme.colors.danger.copy(alpha = 0.2f)
+                            LeadStatus.WARM -> AllSetTheme.colors.warning.copy(alpha = 0.2f)
+                            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                         }
                     ) {
                         Text(
@@ -610,9 +610,9 @@ private fun PresetSimulationCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = when (preset.defaultLeadStatus) {
-                                LeadStatus.HOT -> Red500
-                                LeadStatus.WARM -> Amber500
-                                else -> Teal300
+                                LeadStatus.HOT -> AllSetTheme.colors.danger
+                                LeadStatus.WARM -> AllSetTheme.colors.warning
+                                else -> MaterialTheme.colorScheme.primary
                             },
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
@@ -622,14 +622,14 @@ private fun PresetSimulationCard(
                 Text(
                     text = preset.title,
                     fontWeight = FontWeight.Bold,
-                    color = Slate50,
+                    color = MaterialTheme.colorScheme.onBackground,
                     style = MaterialTheme.typography.titleSmall
                 )
 
                 Text(
                     text = preset.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Slate400,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -642,8 +642,8 @@ private fun PresetSimulationCard(
                     .height(38.dp),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRunning) Teal300 else Teal500,
-                    contentColor = if (isRunning) Slate950 else Slate50
+                    containerColor = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
+                    contentColor = if (isRunning) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground
                 )
             ) {
                 Icon(
@@ -674,8 +674,8 @@ private fun LiveSimulationHudCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .border(2.dp, Teal300, RoundedCornerShape(16.dp)),
-        color = Slate900,
+            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp)),
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp)
     ) {
         Column(
@@ -692,24 +692,24 @@ private fun LiveSimulationHudCard(
                         modifier = Modifier
                             .size(12.dp)
                             .clip(CircleShape)
-                            .background(if (engineState.currentCallState == CallState.ACTIVE) Green500 else Amber500)
+                            .background(if (engineState.currentCallState == CallState.ACTIVE) AllSetTheme.colors.success else AllSetTheme.colors.warning)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "LIVE SIMULATION: ${engineState.currentCallState.name}",
                         fontWeight = FontWeight.Bold,
-                        color = Slate50,
+                        color = MaterialTheme.colorScheme.onBackground,
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
 
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Teal500.copy(alpha = 0.2f)
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                 ) {
                     Text(
                         text = if (engineState.currentCallState == CallState.ACTIVE) "${engineState.elapsedActiveSeconds}s active" else "Ringing...",
-                        color = Teal300,
+                        color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -722,7 +722,7 @@ private fun LiveSimulationHudCard(
                 Text(
                     text = "${config.callerName} • ${config.phoneNumber} (${config.direction.name})",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Slate300
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -734,7 +734,7 @@ private fun LiveSimulationHudCard(
                     Button(
                         onClick = onRemoteAnswer,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Green500, contentColor = Slate950)
+                        colors = ButtonDefaults.buttonColors(containerColor = AllSetTheme.colors.success, contentColor = MaterialTheme.colorScheme.background)
                     ) {
                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -745,7 +745,7 @@ private fun LiveSimulationHudCard(
                 Button(
                     onClick = onRemoteHangup,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Red500, contentColor = Slate50)
+                    colors = ButtonDefaults.buttonColors(containerColor = AllSetTheme.colors.danger, contentColor = MaterialTheme.colorScheme.onBackground)
                 ) {
                     Icon(Icons.Default.CallEnd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -760,7 +760,7 @@ private fun LiveSimulationHudCard(
                 OutlinedButton(
                     onClick = onSpawnSecondaryCall,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal300)
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                 ) {
                     Icon(Icons.Default.PhoneCallback, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -770,7 +770,7 @@ private fun LiveSimulationHudCard(
                 OutlinedButton(
                     onClick = onOpenInCallScreen,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate50)
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onBackground)
                 ) {
                     Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))

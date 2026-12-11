@@ -5,9 +5,9 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -15,21 +15,21 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.callog.presentation.theme.AllSetSpacing
 import com.example.callog.presentation.theme.CallogShapes
 
 /**
- * Material 3 Expressive [CallogAppBarWithSearch] component.
- * Compatible with stable Material 3, supporting voice search, clearing,
- * navigation icon, actions, custom placeholder, and collapsible [TopAppBarScrollBehavior].
+ * AllSet UI System 2.0 Search Top App Bar.
+ * Uses [BasicTextField] with centered alignment and proper [statusBarsPadding]
+ * so search text is never vertically clipped at 48dp or 130%+ font scale.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,38 +59,82 @@ fun CallogAppBarWithSearch(
         }
     }
 
-    TopAppBar(
-        title = {
-            Surface(
-                shape = shape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .statusBarsPadding()
+                    .padding(horizontal = AllSetSpacing.sm, vertical = AllSetSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    placeholder = {
-                        Text(
-                            text = placeholder,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
+                if (navigationIcon != null) {
+                    navigationIcon()
+                } else {
+                    Spacer(modifier = Modifier.width(AllSetSpacing.sm))
+                }
+
+                Surface(
+                    shape = shape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
-                    },
-                    trailingIcon = {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = onQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { onQueryChange("") }) {
+                            IconButton(
+                                onClick = { onQueryChange("") },
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Clear,
                                     contentDescription = "Clear",
@@ -114,51 +158,42 @@ fun CallogAppBarWithSearch(
                                         try {
                                             speechLauncher.launch(intent)
                                         } catch (e: Exception) {
-                                            android.util.Log.w("AppBarWithSearch", "Speech recognition unavailable: ${e.message}")
+                                            android.util.Log.w(
+                                                "AppBarWithSearch",
+                                                "Speech recognition unavailable: ${e.message}"
+                                            )
                                         }
                                     }
-                                }
+                                },
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Mic,
                                     contentDescription = "Voice search",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
-                    ),
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                }
+
+                if (actions != null) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actions
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(AllSetSpacing.sm))
+                }
             }
-        },
-        navigationIcon = {
-            if (navigationIcon != null) {
-                navigationIcon()
-            }
-        },
-        actions = {
-            if (actions != null) {
-                actions()
-            }
-        },
-        scrollBehavior = scrollBehavior,
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface
-        ),
-        modifier = modifier
-    )
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            )
+        }
+    }
 }
 
 /**
@@ -191,4 +226,3 @@ fun ExpressiveAppBarWithSearch(
         shape = shape
     )
 }
-

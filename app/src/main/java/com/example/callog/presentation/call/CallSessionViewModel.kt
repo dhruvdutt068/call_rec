@@ -84,6 +84,7 @@ class CallSessionViewModel @Inject constructor(
 
     fun setLiveNotes(notes: String) {
         _liveNotes.value = notes
+        callSessionManager.setActiveLiveNotes(notes)
     }
 
     fun onAction(action: CallAction) {

@@ -19,7 +19,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.callog.domain.model.CrmLookups
 import com.example.callog.domain.model.LeadMasterProfile
+import com.example.callog.presentation.components.CrmFieldChange
+import com.example.callog.presentation.components.CrmUpdateConfirmationDialog
 import com.example.callog.presentation.components.GlassyCard
+import com.example.callog.presentation.components.LeadMasterDraft
+import com.example.callog.presentation.components.PendingCrmUpdate
+import com.example.callog.presentation.components.UnsavedChangesActionBar
+import com.example.callog.presentation.components.buildLeadMasterDraftChanges
+import com.example.callog.presentation.components.buildOwnerChanges
+import com.example.callog.presentation.components.buildRequirementChanges
 import com.example.callog.presentation.theme.CallogSemanticColors
 import com.example.callog.presentation.theme.CallogShapes
 import com.example.callog.presentation.theme.CallogTypography
@@ -29,23 +37,25 @@ import com.example.callog.presentation.theme.CallogTypography
 fun LeadMasterProfileSection(
     profile: LeadMasterProfile?,
     lookups: CrmLookups,
+    contactName: String = "",
+    contactPhone: String = "",
     onConvertToLead: () -> Unit,
-    onStageSelected: (Long) -> Unit,
-    onStatusSelected: (Long) -> Unit,
+    onApplyLeadDraft: (LeadMasterDraft) -> Unit,
     onOwnersUpdated: (presalesId: String?, salesId: String?) -> Unit,
-    onNextActionSelected: (Long?) -> Unit,
-    onMilestonesUpdated: (reqCaptured: Boolean?, optionsShared: Boolean?, visitScheduledAt: String?, visitStatus: Boolean?) -> Unit,
     onSaveRequirement: (locality: String, bhk: String, minLakhs: Double?, maxLakhs: Double?, possession: String?, notes: String?) -> Unit,
     onAddNote: (String) -> Unit,
     onToggleTask: (taskId: Long, completed: Boolean) -> Unit,
     onOpenCreateTask: () -> Unit,
-    onOpenScheduleMeeting: () -> Unit
+    onOpenScheduleMeeting: () -> Unit,
+    onUnsavedChangesChanged: (Boolean) -> Unit = {}
 ) {
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var showRequirementDialog by remember { mutableStateOf(false) }
     var showOwnersDialog by remember { mutableStateOf(false) }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
     if (profile == null) {
+        LaunchedEffect(Unit) { onUnsavedChangesChanged(false) }
         GlassyCard {
             Row(
                 modifier = Modifier
@@ -88,7 +98,19 @@ fun LeadMasterProfileSection(
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 FilledTonalButton(
-                    onClick = onConvertToLead,
+                    onClick = {
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Convert to CRM Lead",
+                            description = "Confirm converting this contact into an Enterprise CRM Lead.",
+                            changes = buildList {
+                                if (contactName.isNotBlank()) add(CrmFieldChange("Contact Name", newValue = contactName))
+                                if (contactPhone.isNotBlank()) add(CrmFieldChange("Phone", newValue = contactPhone))
+                                add(CrmFieldChange("CRM Record", oldValue = "Contact only", newValue = "Enterprise CRM Lead"))
+                            },
+                            confirmButtonLabel = "Confirm Convert",
+                            onConfirm = onConvertToLead
+                        )
+                    },
                     shape = CallogShapes.interactive,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
@@ -96,10 +118,36 @@ fun LeadMasterProfileSection(
                 }
             }
         }
+        CrmUpdateConfirmationDialog(
+            pending = pendingConfirmation,
+            onDismiss = { pendingConfirmation = null }
+        )
         return
     }
 
     val lead = profile.lead
+    var draft by remember(
+        lead.id,
+        lead.fkLeadStage,
+        lead.fkLeadStatus,
+        lead.fkNextAction,
+        lead.requirementCaptured,
+        lead.optionsShared,
+        lead.visitStatus
+    ) {
+        mutableStateOf(LeadMasterDraft.fromLead(lead))
+    }
+
+    val draftChanges = remember(profile, draft, lookups) {
+        buildLeadMasterDraftChanges(profile, draft, lookups)
+    }
+
+    LaunchedEffect(draftChanges.isNotEmpty()) {
+        onUnsavedChangesChanged(draftChanges.isNotEmpty())
+    }
+    DisposableEffect(Unit) {
+        onDispose { onUnsavedChangesChanged(false) }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // 1. Pipeline, Status, Ownership & Touchpoints Card
@@ -159,7 +207,7 @@ fun LeadMasterProfileSection(
                     )
                 }
 
-                // Dynamic Pipeline Stage Selector
+                // Dynamic Pipeline Stage Selector (updates local draft until confirmed)
                 if (lookups.stages.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SectionOverline("PIPELINE STAGE")
@@ -170,10 +218,10 @@ fun LeadMasterProfileSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             lookups.stages.forEach { stage ->
-                                val selected = lead.fkLeadStage == stage.id
+                                val selected = draft.stageId == stage.id
                                 FilterChip(
                                     selected = selected,
-                                    onClick = { onStageSelected(stage.id) },
+                                    onClick = { draft = draft.copy(stageId = stage.id) },
                                     label = {
                                         Text(
                                             text = stage.name,
@@ -191,7 +239,7 @@ fun LeadMasterProfileSection(
                     }
                 }
 
-                // Dynamic CRM Status Selector
+                // Dynamic CRM Status Selector (updates local draft until confirmed)
                 if (lookups.statuses.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SectionOverline("CRM STATUS")
@@ -202,10 +250,10 @@ fun LeadMasterProfileSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             lookups.statuses.forEach { status ->
-                                val selected = lead.fkLeadStatus == status.id
+                                val selected = draft.statusId == status.id
                                 FilterChip(
                                     selected = selected,
-                                    onClick = { onStatusSelected(status.id) },
+                                    onClick = { draft = draft.copy(statusId = status.id) },
                                     label = {
                                         Text(
                                             text = status.name,
@@ -225,7 +273,7 @@ fun LeadMasterProfileSection(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-                // Qualification Milestones (FlowRow prevents horizontal crowding on compact screens)
+                // Qualification Milestones (updates local draft until confirmed)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionOverline("QUALIFICATION MILESTONES")
                     FlowRow(
@@ -234,54 +282,39 @@ fun LeadMasterProfileSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         FilterChip(
-                            selected = lead.requirementCaptured == true,
+                            selected = draft.requirementCaptured,
                             onClick = {
-                                onMilestonesUpdated(
-                                    !(lead.requirementCaptured ?: false),
-                                    lead.optionsShared,
-                                    lead.visitScheduledAt,
-                                    lead.visitStatus
-                                )
+                                draft = draft.copy(requirementCaptured = !draft.requirementCaptured)
                             },
                             label = { Text("Req Captured", maxLines = 1, softWrap = false) },
-                            leadingIcon = if (lead.requirementCaptured == true) {
+                            leadingIcon = if (draft.requirementCaptured) {
                                 { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp)) }
                             } else null
                         )
                         FilterChip(
-                            selected = lead.optionsShared == true,
+                            selected = draft.optionsShared,
                             onClick = {
-                                onMilestonesUpdated(
-                                    lead.requirementCaptured,
-                                    !(lead.optionsShared ?: false),
-                                    lead.visitScheduledAt,
-                                    lead.visitStatus
-                                )
+                                draft = draft.copy(optionsShared = !draft.optionsShared)
                             },
                             label = { Text("Options Shared", maxLines = 1, softWrap = false) },
-                            leadingIcon = if (lead.optionsShared == true) {
+                            leadingIcon = if (draft.optionsShared) {
                                 { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp)) }
                             } else null
                         )
                         FilterChip(
-                            selected = lead.visitStatus == true,
+                            selected = draft.visitStatus,
                             onClick = {
-                                onMilestonesUpdated(
-                                    lead.requirementCaptured,
-                                    lead.optionsShared,
-                                    lead.visitScheduledAt,
-                                    !(lead.visitStatus ?: false)
-                                )
+                                draft = draft.copy(visitStatus = !draft.visitStatus)
                             },
                             label = { Text("Site Visit Done", maxLines = 1, softWrap = false) },
-                            leadingIcon = if (lead.visitStatus == true) {
+                            leadingIcon = if (draft.visitStatus) {
                                 { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp)) }
                             } else null
                         )
                     }
                 }
 
-                // Next Action Selector
+                // Next Action Selector (updates local draft until confirmed)
                 if (lookups.nextActions.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SectionOverline("NEXT ACTION")
@@ -292,11 +325,11 @@ fun LeadMasterProfileSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             lookups.nextActions.forEach { action ->
-                                val selected = lead.fkNextAction == action.id
+                                val selected = draft.nextActionId == action.id
                                 FilterChip(
                                     selected = selected,
                                     onClick = {
-                                        onNextActionSelected(if (selected) null else action.id)
+                                        draft = draft.copy(nextActionId = if (selected) null else action.id)
                                     },
                                     label = {
                                         Text(
@@ -311,6 +344,21 @@ fun LeadMasterProfileSection(
                         }
                     }
                 }
+
+                // Explicit Save/Update bar when draft differs from persisted lead
+                UnsavedChangesActionBar(
+                    changeCount = draftChanges.size,
+                    onDiscard = { draft = LeadMasterDraft.fromLead(lead) },
+                    onUpdateClick = {
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm Lead Update",
+                            description = "Review the changes below before updating Lead #${lead.id} in CRM.",
+                            changes = draftChanges,
+                            confirmButtonLabel = "Confirm Update",
+                            onConfirm = { onApplyLeadDraft(draft) }
+                        )
+                    }
+                )
 
                 // Touchpoints Summary (2 equal-width subtle stat tiles — NEVER overlap)
                 Row(
@@ -508,7 +556,7 @@ fun LeadMasterProfileSection(
                 )
 
                 if (profile.tasks.isEmpty()) {
-                    EmptyCardHint("No follow-up tasks assigned to this lead.")
+                    EmptyCardHint("No follow-up tasks assigned to you for this lead.")
                 } else {
                     profile.tasks.take(5).forEach { t ->
                         Surface(
@@ -524,18 +572,52 @@ fun LeadMasterProfileSection(
                             ) {
                                 Checkbox(
                                     checked = t.isCompleted,
-                                    onCheckedChange = { checked -> onToggleTask(t.id, checked) }
+                                    onCheckedChange = { checked ->
+                                        val taskTypeLabel = t.displayTaskType()
+                                        val secondaryTitle = t.secondaryTitle()
+                                        pendingConfirmation = PendingCrmUpdate(
+                                            title = "Update Task Status",
+                                            description = "Confirm updating this CRM lead task.",
+                                            changes = buildList {
+                                                add(CrmFieldChange("Task Type", newValue = taskTypeLabel))
+                                                if (!secondaryTitle.isNullOrBlank()) {
+                                                    add(CrmFieldChange("Details", newValue = secondaryTitle))
+                                                }
+                                                add(
+                                                    CrmFieldChange(
+                                                        label = "Status",
+                                                        oldValue = if (t.isCompleted) "Completed" else "Pending",
+                                                        newValue = if (checked) "Completed" else "Pending"
+                                                    )
+                                                )
+                                            },
+                                            confirmButtonLabel = "Confirm Update",
+                                            onConfirm = { onToggleTask(t.id, checked) }
+                                        )
+                                    }
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = t.title.ifBlank { t.taskType.replaceFirstChar { it.uppercase() } },
+                                        text = t.displayTaskType(),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = if (t.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                                         textDecoration = if (t.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val secondaryTitle = t.secondaryTitle()
+                                    if (!secondaryTitle.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(1.dp))
+                                        Text(
+                                            text = secondaryTitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textDecoration = if (t.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = "Due: ${formatShortTimestamp(t.dueAt) ?: t.dueAt.take(16)}",
@@ -646,8 +728,17 @@ fun LeadMasterProfileSection(
                 Button(
                     enabled = noteText.isNotBlank(),
                     onClick = {
-                        onAddNote(noteText.trim())
-                        showAddNoteDialog = false
+                        val trimmed = noteText.trim()
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm Add CRM Note",
+                            description = "Review this note before adding it to Lead #${lead.id}.",
+                            changes = listOf(CrmFieldChange("CRM Note", newValue = trimmed)),
+                            confirmButtonLabel = "Confirm Save",
+                            onConfirm = {
+                                onAddNote(trimmed)
+                                showAddNoteDialog = false
+                            }
+                        )
                     },
                     shape = CallogShapes.interactive
                 ) { Text("Save") }
@@ -714,18 +805,35 @@ fun LeadMasterProfileSection(
                 }
             },
             confirmButton = {
+                val reqChanges = buildRequirementChanges(
+                    existing = existing,
+                    locality = locality,
+                    bhk = bhk,
+                    minLakhs = parsedMin,
+                    maxLakhs = parsedMax,
+                    possession = possession,
+                    notes = notes
+                )
                 Button(
-                    enabled = budgetError == null,
+                    enabled = budgetError == null && reqChanges.isNotEmpty(),
                     onClick = {
-                        onSaveRequirement(
-                            locality,
-                            bhk,
-                            parsedMin,
-                            parsedMax,
-                            possession,
-                            notes
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm Buyer Requirements",
+                            description = "Review the buyer requirement updates before saving to CRM.",
+                            changes = reqChanges,
+                            confirmButtonLabel = "Confirm Update",
+                            onConfirm = {
+                                onSaveRequirement(
+                                    locality,
+                                    bhk,
+                                    parsedMin,
+                                    parsedMax,
+                                    possession,
+                                    notes
+                                )
+                                showRequirementDialog = false
+                            }
                         )
-                        showRequirementDialog = false
                     },
                     shape = CallogShapes.interactive
                 ) { Text("Save") }
@@ -782,10 +890,20 @@ fun LeadMasterProfileSection(
                 }
             },
             confirmButton = {
+                val ownerChanges = buildOwnerChanges(profile, presalesId, salesId, lookups)
                 Button(
+                    enabled = ownerChanges.isNotEmpty(),
                     onClick = {
-                        onOwnersUpdated(presalesId, salesId)
-                        showOwnersDialog = false
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm Lead Owners",
+                            description = "Review the ownership assignment changes before updating CRM.",
+                            changes = ownerChanges,
+                            confirmButtonLabel = "Confirm Update",
+                            onConfirm = {
+                                onOwnersUpdated(presalesId, salesId)
+                                showOwnersDialog = false
+                            }
+                        )
                     },
                     shape = CallogShapes.interactive
                 ) { Text("Save") }
@@ -796,6 +914,11 @@ fun LeadMasterProfileSection(
             shape = CallogShapes.dialog
         )
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 }
 
 @Composable

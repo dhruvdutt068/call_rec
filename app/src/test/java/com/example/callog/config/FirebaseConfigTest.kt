@@ -204,4 +204,22 @@ class FirebaseConfigTest {
             }
         }
     }
+
+    @Test
+    fun firebaseAnalytics_and_measurement_classes_are_not_on_classpath() {
+        val forbiddenClasses = listOf(
+            "com.google.firebase.analytics.FirebaseAnalytics",
+            "com.google.android.gms.measurement.AppMeasurementService",
+            "com.google.android.gms.measurement.AppMeasurementReceiver"
+        )
+
+        for (className in forbiddenClasses) {
+            try {
+                Class.forName(className)
+                fail("Analytics class $className should not be bundled in the app")
+            } catch (_: ClassNotFoundException) {
+                // Expected
+            }
+        }
+    }
 }

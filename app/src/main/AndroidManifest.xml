@@ -36,6 +36,14 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Callog">
+        <!-- Permanently disable Firebase/Google Analytics collection and automatic Activity screen tracking -->
+        <meta-data
+            android:name="firebase_analytics_collection_deactivated"
+            android:value="true" />
+        <meta-data
+            android:name="google_analytics_automatic_screen_reporting_enabled"
+            android:value="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -85,6 +93,14 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:screenOrientation="portrait"
             android:excludeFromRecents="true"
+            android:theme="@style/Theme.Callog" />
+
+        <!-- Dedicated Post-Call CRM Summary & Lead Activity Hub -->
+        <activity
+            android:name=".presentation.call.PostCallCrmActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Callog" />
 
         <!-- Android Telecom InCallService -->

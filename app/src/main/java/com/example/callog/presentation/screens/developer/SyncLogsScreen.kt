@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +17,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -116,7 +120,7 @@ fun SyncLogsScreen(
                 title = { Text("Sync Timeline Logs", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
@@ -135,8 +139,8 @@ fun SyncLogsScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { exportLogsToCsv(context, filteredLogs) },
-                containerColor = Teal500,
-                contentColor = Slate50
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
             ) {
                 Icon(Icons.Default.Download, contentDescription = "Export CSV")
             }
@@ -170,9 +174,11 @@ fun SyncLogsScreen(
                 singleLine = true
             )
 
-            // Filter Levels Row
+            // Filter Levels Row (horizontally scrollable so WARNING/ERROR are reachable on 360dp)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val levels = listOf("ALL", "INFO", "SUCCESS", "WARNING", "ERROR")
@@ -180,7 +186,7 @@ fun SyncLogsScreen(
                     FilterChip(
                         selected = selectedLevelFilter == level,
                         onClick = { selectedLevelFilter = level },
-                        label = { Text(level) },
+                        label = { Text(level, maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -191,9 +197,12 @@ fun SyncLogsScreen(
                 }
             }
 
-            // Filter Categories Row
+            // Filter Categories Row (horizontally scrollable for compact screens)
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val categories = listOf("ALL", "FIRESTORE", "SUPABASE", "RECORDING")
@@ -201,7 +210,7 @@ fun SyncLogsScreen(
                     FilterChip(
                         selected = selectedCategoryFilter == category,
                         onClick = { selectedCategoryFilter = category },
-                        label = { Text(category) },
+                        label = { Text(category, maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondary,
                             selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
@@ -217,7 +226,7 @@ fun SyncLogsScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No sync sessions found.", color = Slate400)
+                    Text("No sync sessions found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 LazyColumn(
@@ -225,7 +234,7 @@ fun SyncLogsScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(bottom = 80.dp)
                 ) {
-                    items(sessions) { session ->
+                    items(sessions, key = { it.syncId }) { session ->
                         val isExpanded = expandedSessions[session.syncId] ?: false
                         SessionCard(
                             session = session,
@@ -255,16 +264,21 @@ fun SessionCard(
     val formatter = remember { SimpleDateFormat("dd MMM, HH:mm:ss", Locale.getDefault()) }
     val timeString = formatter.format(Date(session.timestamp))
 
-    val statusColor = when (session.status) {
-        "SUCCESS" -> Teal300
-        "FAILED" -> Color(0xFFEF5350)
-        else -> Slate400
+    val extended = AllSetTheme.colors
+    val normalizedStatus = session.status.trim().uppercase()
+    val statusColor = when (normalizedStatus) {
+        "SUCCESS", "SYNCED", "COMPLETED" -> extended.syncSuccess.content
+        "FAILED", "ERROR" -> extended.syncFailed.content
+        "IN_PROGRESS", "SYNCING", "UPLOADING", "WARNING" -> extended.syncInProgress.content
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val statusIcon = when (session.status) {
-        "SUCCESS" -> Icons.Default.CheckCircle
-        "FAILED" -> Icons.Default.Error
-        else -> Icons.Default.Help
+    val statusIcon = when (normalizedStatus) {
+        "SUCCESS", "SYNCED", "COMPLETED" -> Icons.Default.CheckCircle
+        "FAILED", "ERROR" -> Icons.Default.Error
+        "IN_PROGRESS", "SYNCING", "UPLOADING" -> Icons.Default.Sync
+        "WARNING" -> Icons.Default.Warning
+        else -> Icons.AutoMirrored.Filled.Help
     }
 
     Card(
@@ -295,7 +309,7 @@ fun SessionCard(
                     Text(
                         text = "Sync Session: $timeString",
                         fontWeight = FontWeight.Bold,
-                        color = Slate50,
+                        color = MaterialTheme.colorScheme.onBackground,
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Row(
@@ -304,13 +318,13 @@ fun SessionCard(
                     ) {
                         Text(
                             text = "Events: ${session.logs.size}",
-                            color = Slate400,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (session.durationMs > 0) {
                             Text(
                                 text = "Duration: ${String.format("%.2f s", session.durationMs / 1000.0)}",
-                                color = Slate400,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -319,7 +333,7 @@ fun SessionCard(
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = null,
-                    tint = Slate400
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -332,7 +346,7 @@ fun SessionCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Slate950.copy(alpha = 0.4f))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     session.logs.forEachIndexed { index, log ->
@@ -359,11 +373,12 @@ fun TimelineLogItem(
     val formatter = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()) }
     val timeString = formatter.format(Date(log.timestamp))
 
+    val extended = AllSetTheme.colors
     val dotColor = when (log.level) {
-        "SUCCESS" -> Teal300
-        "ERROR" -> Color(0xFFEF5350)
-        "WARNING" -> Color(0xFFFFCA28)
-        else -> Slate400
+        "SUCCESS" -> extended.syncSuccess.content
+        "ERROR" -> extended.syncFailed.content
+        "WARNING" -> extended.syncInProgress.content
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Row(
@@ -416,7 +431,7 @@ fun TimelineLogItem(
                 Text(
                     text = log.event,
                     fontWeight = FontWeight.Bold,
-                    color = Slate50,
+                    color = MaterialTheme.colorScheme.onBackground,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                     maxLines = 1,
@@ -424,14 +439,14 @@ fun TimelineLogItem(
                 )
                 Text(
                     text = timeString,
-                    color = Slate400,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = log.message,
-                color = Slate300,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
@@ -440,7 +455,7 @@ fun TimelineLogItem(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Latency: ${log.durationMs} ms",
-                    color = Teal300,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -454,6 +469,7 @@ fun LogDetailDialog(log: SyncLogEntity, onDismiss: () -> Unit) {
     val formatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()) }
     val timeString = formatter.format(Date(log.timestamp))
     val context = LocalContext.current
+    val extended = AllSetTheme.colors
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -468,15 +484,15 @@ fun LogDetailDialog(log: SyncLogEntity, onDismiss: () -> Unit) {
                     },
                     contentDescription = null,
                     tint = when (log.level) {
-                        "SUCCESS" -> Teal300
-                        "ERROR" -> Color(0xFFEF5350)
-                        "WARNING" -> Color(0xFFFFCA28)
-                        else -> Slate300
+                        "SUCCESS" -> extended.syncSuccess.content
+                        "ERROR" -> extended.syncFailed.content
+                        "WARNING" -> extended.syncInProgress.content
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.size(28.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(log.event, color = Slate50, fontWeight = FontWeight.Bold)
+                Text(log.event, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -498,16 +514,16 @@ fun LogDetailDialog(log: SyncLogEntity, onDismiss: () -> Unit) {
                 DetailRow("Android OS", log.androidVersion)
                 DetailRow("App Version", log.appVersion)
 
-                Divider(color = Slate800)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                Text("Message:", fontWeight = FontWeight.Bold, color = Slate300, style = MaterialTheme.typography.bodyMedium)
-                Text(log.message, color = Slate50, style = MaterialTheme.typography.bodyMedium)
+                Text("Message:", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text(log.message, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.bodyMedium)
 
                 if (!log.exception.isNullOrEmpty() || !log.stacktrace.isNullOrEmpty()) {
-                    Divider(color = Slate800)
-                    Text("Error Telemetry:", fontWeight = FontWeight.Bold, color = Color(0xFFEF5350), style = MaterialTheme.typography.bodyMedium)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Error Telemetry:", fontWeight = FontWeight.Bold, color = extended.syncFailed.content, style = MaterialTheme.typography.bodyMedium)
                     log.exception?.let {
-                        Text(it, color = Slate50, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                        Text(it, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                     }
 
                     log.stacktrace?.let { trace ->
@@ -516,12 +532,12 @@ fun LogDetailDialog(log: SyncLogEntity, onDismiss: () -> Unit) {
                                 .fillMaxWidth()
                                 .height(180.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Slate950)
+                                .background(MaterialTheme.colorScheme.background)
                                 .padding(8.dp)
                         ) {
                             Text(
                                 text = trace,
-                                color = Slate400,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.verticalScroll(rememberScrollState())
@@ -535,10 +551,14 @@ fun LogDetailDialog(log: SyncLogEntity, onDismiss: () -> Unit) {
                                 clipboard.setPrimaryClip(clip)
                                 Toast.makeText(context, "Stacktrace copied to clipboard!", Toast.LENGTH_SHORT).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Slate700),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
                             modifier = Modifier.align(Alignment.End)
                         ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp).padding(end = 4.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text("Copy Trace", style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -548,12 +568,12 @@ fun LogDetailDialog(log: SyncLogEntity, onDismiss: () -> Unit) {
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = Teal500)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Text("Dismiss")
             }
         },
-        containerColor = Slate900
+        containerColor = MaterialTheme.colorScheme.surface
     )
 }
 
@@ -561,10 +581,24 @@ fun LogDetailDialog(log: SyncLogEntity, onDismiss: () -> Unit) {
 fun DetailRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        Text(label, color = Slate400, style = MaterialTheme.typography.bodySmall)
-        Text(value, color = Slate50, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            text = value,
+            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
@@ -593,7 +627,7 @@ fun exportLogsToCsv(context: Context, logs: List<SyncLogEntity>) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "CallVault Sync Diagnostics Logs")
+            putExtra(Intent.EXTRA_SUBJECT, "AllSet CRM Sync Diagnostics Logs")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Share logs CSV"))

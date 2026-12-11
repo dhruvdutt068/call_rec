@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,11 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -42,14 +42,21 @@ import com.example.callog.presentation.theme.*
 enum class RingtoneTarget(
     val title: String,
     val description: String,
-    val icon: ImageVector,
-    val accentColor: Color
+    val icon: ImageVector
 ) {
-    HOT("Hot Lead Ringtone", "Ringtone played for high-intent, ready-to-buy leads.", Icons.Default.LocalFireDepartment, Color(0xFFE85C5C)),
-    WARM("Warm Lead Ringtone", "Ringtone played for engaged prospects & active discussions.", Icons.Default.Bolt, Color(0xFFF4B544)),
-    COLD("Cold Lead Ringtone", "Ringtone played for new prospects & cold outreach calls.", Icons.Default.AcUnit, Color(0xFF4A4FD8)),
-    CUSTOMER("Customer / VIP Ringtone", "Ringtone played for active customers & enterprise accounts.", Icons.Default.WorkspacePremium, Color(0xFF45C79A)),
-    DEFAULT("Default Phone Ringtone", "Fallback ringtone for uncategorized or system numbers.", Icons.Default.NotificationsActive, Color(0xFF94A3B8))
+    HOT("Hot Lead Ringtone", "Ringtone played for high-intent, ready-to-buy leads.", Icons.Default.LocalFireDepartment),
+    WARM("Warm Lead Ringtone", "Ringtone played for engaged prospects & active discussions.", Icons.Default.Bolt),
+    COLD("Cold Lead Ringtone", "Ringtone played for new prospects & cold outreach calls.", Icons.Default.AcUnit),
+    CUSTOMER("Customer / VIP Ringtone", "Ringtone played for active customers & enterprise accounts.", Icons.Default.WorkspacePremium),
+    DEFAULT("Default Phone Ringtone", "Fallback ringtone for uncategorized or system numbers.", Icons.Default.NotificationsActive)
+}
+
+private fun RingtoneTarget.semanticPair(colors: AllSetExtendedColors): SemanticPair = when (this) {
+    RingtoneTarget.HOT -> colors.leadHot
+    RingtoneTarget.WARM -> colors.leadWarm
+    RingtoneTarget.COLD -> colors.leadCold
+    RingtoneTarget.CUSTOMER -> colors.leadCustomer
+    RingtoneTarget.DEFAULT -> colors.syncPending
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,11 +119,21 @@ fun CrmRingtoneSettingsScreen(
                         .build()
                 )
                 setDataSource(context, targetUri)
-                prepare()
-                start()
+                setOnPreparedListener { mp ->
+                    if (mediaPlayer === mp) {
+                        mp.start()
+                    } else {
+                        mp.release()
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    stopAudio()
+                    true
+                }
                 setOnCompletionListener {
                     stopAudio()
                 }
+                prepareAsync()
             }
             mediaPlayer = player
             playingTarget = target
@@ -274,17 +291,13 @@ fun CrmRingtoneSettingsScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(AllSetBlue, AllSetLavender)
-                                )
-                            ),
+                            .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.MusicNote,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -293,13 +306,13 @@ fun CrmRingtoneSettingsScreen(
                             text = "Smart Lead Ringtone Automation",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Slate50
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Callog plays distinct sounds so you instantly recognize Hot, Warm, and Customer calls before answering.",
+                            text = "AllSet plays distinct sounds so you instantly recognize Hot, Warm, and Customer calls before answering.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Slate400,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 16.sp
                         )
                     }
@@ -310,7 +323,7 @@ fun CrmRingtoneSettingsScreen(
                 text = "Lead Categories",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Slate50,
+                color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 8.dp)
             )
 
@@ -319,7 +332,7 @@ fun CrmRingtoneSettingsScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -330,13 +343,13 @@ fun CrmRingtoneSettingsScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(Teal500.copy(alpha = 0.15f)),
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.LibraryMusic,
                                     contentDescription = null,
-                                    tint = Teal300,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -345,12 +358,12 @@ fun CrmRingtoneSettingsScreen(
                                     text = "Per-Contact Custom Ringtones",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Slate50
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
                                     text = "Overrides CRM lead status rules for individual contacts.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Slate400
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -358,8 +371,8 @@ fun CrmRingtoneSettingsScreen(
                             onClick = onNavigateToCustomContactRingtones,
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Teal500.copy(alpha = 0.2f),
-                                contentColor = Teal300
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         ) {
                             Text("Manage", style = MaterialTheme.typography.labelMedium)
@@ -449,9 +462,10 @@ fun CrmRingtoneSettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -463,23 +477,27 @@ fun CrmRingtoneSettingsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.VolumeUp,
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null,
-                                tint = Slate300,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "System Fallback Ringtone",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Slate300
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = getRingtoneTitle(ringtoneRepository.default()),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate400
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -488,12 +506,13 @@ fun CrmRingtoneSettingsScreen(
                         onClick = {
                             if (playingTarget == RingtoneTarget.DEFAULT) stopAudio()
                             else playAudio(RingtoneTarget.DEFAULT, ringtoneRepository.default())
-                        }
+                        },
+                        modifier = Modifier.size(AllSetSpacing.minTouchTarget)
                     ) {
                         Icon(
                             imageVector = if (playingTarget == RingtoneTarget.DEFAULT) Icons.Default.Stop else Icons.Default.PlayArrow,
                             contentDescription = "Test Audio",
-                            tint = Teal300
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -515,10 +534,11 @@ private fun RingtoneCategoryCard(
     onResetToDefault: () -> Unit,
     isCustomSet: Boolean
 ) {
+    val semanticPair = target.semanticPair(AllSetTheme.colors)
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1f,
-        targetValue = if (isPlaying) 1.2f else 1f,
+        targetValue = if (isPlaying) 1.1f else 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -536,9 +556,10 @@ private fun RingtoneCategoryCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -546,28 +567,43 @@ private fun RingtoneCategoryCard(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(target.accentColor.copy(alpha = 0.15f))
-                            .border(1.dp, target.accentColor.copy(alpha = 0.3f), CircleShape),
+                            .background(semanticPair.container)
+                            .border(1.dp, semanticPair.border, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = target.icon,
                             contentDescription = null,
-                            tint = target.accentColor,
+                            tint = semanticPair.content,
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = target.title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Slate50
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
                             text = target.description,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Slate400
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (isCustomSet) {
+                    IconButton(
+                        onClick = onResetToDefault,
+                        enabled = !isImporting,
+                        modifier = Modifier.size(AllSetSpacing.minTouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Restore,
+                            contentDescription = "Reset ${target.title} to default",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -576,89 +612,73 @@ private fun RingtoneCategoryCard(
             // Current Tone Row & Controls
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Slate900.copy(alpha = 0.6f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Slate800),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         IconButton(
                             onClick = onPlayToggle,
                             enabled = !isImporting,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(AllSetSpacing.minTouchTarget)
                                 .scale(if (isPlaying) pulseScale else 1f)
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Default.StopCircle else Icons.Default.PlayCircle,
                                 contentDescription = if (isPlaying) "Stop" else "Play",
-                                tint = if (isPlaying) Red500 else target.accentColor,
+                                tint = if (isPlaying) AllSetTheme.colors.danger else semanticPair.content,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (isImporting) "Importing audio..." else ringtoneTitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isCustomSet) target.accentColor else Slate300
+                                color = if (isCustomSet) semanticPair.content else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (isImporting) "Saving to private storage..." else if (isCustomSet) "Custom Rule Active" else "Inheriting Default",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isCustomSet) target.accentColor.copy(alpha = 0.8f) else Slate400
+                                color = if (isCustomSet) semanticPair.content else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    FilledTonalButton(
+                        onClick = onChangeRingtone,
+                        enabled = !isImporting,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = semanticPair.container,
+                            contentColor = semanticPair.content
+                        )
                     ) {
-                        FilledTonalButton(
-                            onClick = onChangeRingtone,
-                            enabled = !isImporting,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = target.accentColor.copy(alpha = 0.15f),
-                                contentColor = target.accentColor
+                        if (isImporting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = semanticPair.content
                             )
-                        ) {
-                            if (isImporting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = target.accentColor
-                                )
-                            } else {
-                                Text("Change", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-
-                        if (isCustomSet) {
-                            IconButton(
-                                onClick = onResetToDefault,
-                                enabled = !isImporting,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Restore,
-                                    contentDescription = "Reset",
-                                    tint = Slate400,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                        } else {
+                            Text("Change", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

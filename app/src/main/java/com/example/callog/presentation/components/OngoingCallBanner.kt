@@ -1,15 +1,13 @@
 package com.example.callog.presentation.components
 
-import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.OpenInFull
@@ -19,23 +17,25 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.callog.domain.call.CallSessionState
 import com.example.callog.domain.call.CallState
 import com.example.callog.presentation.call.InCallActivity
 import com.example.callog.presentation.theme.*
+import java.util.Locale
 
 /**
- * Floating / Top-level Persistent Ongoing Call Banner for the AllSet App.
- * Supports single and multi-call sessions (Active vs Held lines).
- * Provides live duration, caller context, line swapping, quick return to InCallActivity, and one-tap disconnect.
+ * Inset-safe Persistent Ongoing Call Banner for AllSet UI System 2.0.
+ * Properly applies [statusBarsPadding], tabular numerals for live duration,
+ * WCAG AA/AAA semantic colors, and 48dp accessible touch targets.
  */
 @Composable
 fun OngoingCallBanner(
@@ -47,6 +47,7 @@ fun OngoingCallBanner(
 ) {
     val isVisible = session != null && !session.isTerminated
     val context = LocalContext.current
+    val extended = AllSetTheme.colors
 
     AnimatedVisibility(
         visible = isVisible,
@@ -59,18 +60,17 @@ fun OngoingCallBanner(
         val durationFormatted = remember(session.durationSeconds) {
             val minutes = session.durationSeconds / 60
             val seconds = session.durationSeconds % 60
-            String.format("%02d:%02d", minutes, seconds)
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
         }
 
         val statusText = when (session.state) {
-            CallState.ACTIVE -> "Ongoing Call • $durationFormatted"
-            CallState.ON_HOLD -> "Call On Hold"
+            CallState.ACTIVE -> "$durationFormatted • Tap to return"
+            CallState.ON_HOLD -> "On Hold • Tap to return"
             CallState.CONNECTING -> "Connecting..."
             CallState.RINGING -> "Incoming Call..."
-            else -> durationFormatted
+            else -> "$durationFormatted • Tap to return"
         }
 
-        // Pulse animation for active call indicator
         val infiniteTransition = rememberInfiniteTransition(label = "call_pulse")
         val pulseScale by infiniteTransition.animateFloat(
             initialValue = 1f,
@@ -85,232 +85,218 @@ fun OngoingCallBanner(
         val displayName = session.callerDisplayName.ifBlank {
             session.phoneNumber.ifBlank { "Active Call" }
         }
-
-        val surfaceColor = if (isDarkTheme) Color(0xFF1E2028) else Color(0xFFFFFFFF)
-        val textColor = if (isDarkTheme) Color(0xFFF1F5F9) else Color(0xFF0F172A)
-        val subTextColor = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-
         val heldSession = otherSessions.firstOrNull { it.callId != session.callId && !it.isTerminated }
+        val activePair = if (session.isOnHold || heldSession != null) extended.leadWarm else extended.callIncoming
 
-        Surface(
+        val returnToCall: () -> Unit = {
+            try {
+                val inCallIntent = Intent(context, InCallActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    putExtra("call_id", session.callId)
+                }
+                context.startActivity(inCallIntent)
+            } catch (e: Exception) {
+                android.util.Log.e("OngoingCallBanner", "Failed to return to InCallActivity", e)
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .border(
-                    width = 1.dp,
-                    color = if (heldSession != null) AllSetAmber.copy(alpha = 0.8f) else AllSetTeal.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(16.dp)
-                )
-                .clickable {
-                    try {
-                        val inCallIntent = Intent(context, InCallActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                            putExtra("call_id", session.callId)
-                        }
-                        context.startActivity(inCallIntent)
-                    } catch (e: Exception) {
-                        android.util.Log.e("OngoingCallBanner", "Failed to return to InCallActivity", e)
-                    }
-                },
-            color = surfaceColor,
-            shadowElevation = 8.dp
+                .background(MaterialTheme.colorScheme.surface)
+                .statusBarsPadding()
+                .padding(horizontal = AllSetSpacing.md, vertical = AllSetSpacing.xs)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Pulsing Green/Amber Phone Icon
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(36.dp)
+            Surface(
+                onClick = returnToCall,
+                modifier = Modifier.fillMaxWidth(),
+                shape = CallogShapes.card,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, activePair.border),
+                shadowElevation = 4.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .scale(pulseScale)
-                                .background(
-                                    (if (session.isOnHold) AllSetAmber else AllSetTeal).copy(alpha = 0.2f),
-                                    CircleShape
-                                )
-                        )
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .background(if (session.isOnHold) AllSetAmber else AllSetTeal, CircleShape)
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PhoneInTalk,
-                                contentDescription = "Active Call",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .scale(pulseScale)
+                                    .background(activePair.container, CircleShape)
                             )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .background(activePair.content, CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PhoneInTalk,
+                                    contentDescription = "Active Call",
+                                    tint = if (session.isOnHold || heldSession != null) extended.onWarning else extended.onSuccess,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
-                    }
 
-                    // Call Information
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            val companyColor = MaterialTheme.colorScheme.primary
+                            val companyStyle = MaterialTheme.typography.labelSmall
+                            val callerHeadline = remember(displayName, session.companyName, companyColor, companyStyle) {
+                                buildAnnotatedString {
+                                    append(displayName)
+                                    if (!session.companyName.isNullOrBlank()) {
+                                        withStyle(
+                                            SpanStyle(
+                                                color = companyColor,
+                                                fontSize = companyStyle.fontSize,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        ) {
+                                            append(" · ${session.companyName}")
+                                        }
+                                    }
+                                }
+                            }
                             Text(
-                                text = displayName,
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = callerHeadline,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = textColor,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (!session.companyName.isNullOrBlank()) {
+                            Text(
+                                text = statusText,
+                                style = CallogTypography.denseData.tabular(),
+                                color = activePair.content,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        FilledTonalIconButton(
+                            onClick = returnToCall,
+                            modifier = Modifier.size(AllSetSpacing.minTouchTarget)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInFull,
+                                contentDescription = "Return to Call",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        FilledIconButton(
+                            onClick = { onDisconnect(session.callId) },
+                            modifier = Modifier.size(AllSetSpacing.minTouchTarget),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = extended.danger,
+                                contentColor = extended.onDanger
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CallEnd,
+                                contentDescription = "End Call",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (heldSession != null) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            thickness = 1.dp
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(extended.leadWarm.container.copy(alpha = 0.45f))
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                AllSetStatusPill("HELD", extended.leadWarm)
                                 Text(
-                                    text = "(${session.companyName})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AllSetBlue,
+                                    text = heldSession.callerDisplayName.ifBlank { heldSession.phoneNumber },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
 
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = if (session.isOnHold) AllSetAmber else AllSetTeal
-                            )
-                            Text(
-                                text = "• Tap to return to call",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = subTextColor,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-
-                    // Return Icon Button
-                    IconButton(
-                        onClick = {
-                            try {
-                                val inCallIntent = Intent(context, InCallActivity::class.java).apply {
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                                    putExtra("call_id", session.callId)
+                            if (onSwapCalls != null) {
+                                TextButton(
+                                    onClick = onSwapCalls,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SwapCalls,
+                                        contentDescription = "Swap Calls",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Swap",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                                context.startActivity(inCallIntent)
-                            } catch (e: Exception) {
-                                android.util.Log.e("OngoingCallBanner", "Failed to return to InCallActivity", e)
-                            }
-                        },
-                        modifier = Modifier
-                            .size(32.dp)
-                            .background(if (isDarkTheme) Color(0xFF2D3139) else Color(0xFFF1F5F9), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.OpenInFull,
-                            contentDescription = "Return to Call",
-                            tint = AllSetBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    // Quick Hangup Button
-                    IconButton(
-                        onClick = { onDisconnect(session.callId) },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .background(Red500, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CallEnd,
-                            contentDescription = "End Call",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Secondary / Held Call Line Strip (if multi-call active)
-                if (heldSession != null) {
-                    HorizontalDivider(
-                        color = if (isDarkTheme) Color(0xFF2D3139) else Color(0xFFE2E8F0),
-                        thickness = 1.dp
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(AllSetAmber.copy(alpha = 0.08f))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = AllSetAmber.copy(alpha = 0.2f)
-                            ) {
-                                Text(
-                                    text = "HELD",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AllSetAmber,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                    fontSize = 10.sp
-                                )
-                            }
-                            Text(
-                                text = heldSession.callerDisplayName.ifBlank { heldSession.phoneNumber },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (onSwapCalls != null) {
-                            TextButton(
-                                onClick = onSwapCalls,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SwapCalls,
-                                    contentDescription = "Swap Calls",
-                                    tint = AllSetBlue,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Swap",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AllSetBlue
-                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Preview(name = "Ongoing Call Banner Light 360dp", showBackground = true, widthDp = 360)
+@Preview(
+    name = "Ongoing Call Banner Dark 360dp",
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    showBackground = true,
+    widthDp = 360
+)
+@Composable
+private fun OngoingCallBannerPreview() {
+    CallogTheme {
+        OngoingCallBanner(
+            session = CallSessionState(
+                callId = "call_1",
+                phoneNumber = "+91 98765 43210",
+                callerDisplayName = "Sarah Connor",
+                companyName = "Acme Global Technologies Pvt Ltd",
+                state = CallState.ACTIVE,
+                durationSeconds = 145
+            ),
+            otherSessions = listOf(
+                CallSessionState(
+                    callId = "call_2",
+                    phoneNumber = "+91 91234 56789",
+                    callerDisplayName = "John Matrix",
+                    state = CallState.ON_HOLD,
+                    durationSeconds = 42
+                )
+            ),
+            onSwapCalls = {},
+            onDisconnect = {}
+        )
     }
 }

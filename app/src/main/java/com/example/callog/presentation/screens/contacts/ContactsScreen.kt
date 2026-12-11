@@ -53,7 +53,9 @@ fun ContactsScreen(
     modifier: Modifier = Modifier,
     onContactClick: ((personId: String) -> Unit)? = null,
     onDeviceContactClick: ((androidContactId: String) -> Unit)? = null,
-    onMenuClick: (() -> Unit)? = null
+    onMenuClick: (() -> Unit)? = null,
+    openAddContactRequested: Boolean = false,
+    onConsumeAddContactRequest: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val uiState by contactsViewModel.uiState.collectAsState()
@@ -81,6 +83,8 @@ fun ContactsScreen(
         state = uiState,
         pagedCloudContacts = pagedCloudContacts,
         onEvent = { contactsViewModel.onEvent(it) },
+        openAddContactRequested = openAddContactRequested,
+        onConsumeAddContactRequest = onConsumeAddContactRequest,
         onCallClick = { phone ->
             val uri = Uri.fromParts("tel", phone.trim(), null)
             val tm = context.getSystemService(android.content.Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
@@ -137,6 +141,8 @@ fun ContactsScreen(
     onContactClick: ((contactId: String) -> Unit)? = null,
     onDeviceContactClick: ((androidContactId: String) -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
+    openAddContactRequested: Boolean = false,
+    onConsumeAddContactRequest: () -> Unit = {},
     contactsViewModel: ContactsViewModel = hiltViewModel()
 ) {
     ContactsScreen(
@@ -144,7 +150,9 @@ fun ContactsScreen(
         modifier = modifier,
         onContactClick = onContactClick,
         onDeviceContactClick = onDeviceContactClick,
-        onMenuClick = onMenuClick
+        onMenuClick = onMenuClick,
+        openAddContactRequested = openAddContactRequested,
+        onConsumeAddContactRequest = onConsumeAddContactRequest
     )
 }
 
@@ -157,11 +165,21 @@ fun ContactsContent(
     onContactClick: (ContactDirectoryItem) -> Unit,
     modifier: Modifier = Modifier,
     onMenuClick: (() -> Unit)? = null,
+    openAddContactRequested: Boolean = false,
+    onConsumeAddContactRequest: () -> Unit = {},
     pagedCloudContacts: LazyPagingItems<ContactDirectoryItem.Cloud>? = null
 ) {
     val context = LocalContext.current
     var showAddContactDialog by remember { mutableStateOf(false) }
     var duplicateGroupForSelection by remember { mutableStateOf<CloudContactGroup?>(null) }
+
+    LaunchedEffect(openAddContactRequested) {
+        if (openAddContactRequested) {
+            onEvent(ContactsEvent.SelectSource(ContactSource.CLOUD))
+            showAddContactDialog = true
+            onConsumeAddContactRequest()
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -234,9 +252,9 @@ fun ContactsContent(
             if (state.source == ContactSource.CLOUD) {
                 FloatingActionButton(
                     onClick = { showAddContactDialog = true },
-                    containerColor = AllSetBlue,
-                    contentColor = Color.White,
-                    shape = CallogShapes.avatar
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CallogShapes.card
                 ) {
                     Icon(
                         imageVector = Icons.Default.PersonAdd,
@@ -263,9 +281,10 @@ fun ContactsContent(
             AnimatedVisibility(
                 visible = state.source == ContactSource.CLOUD && (state.syncStatus == "SYNCING" || (state.syncStatus?.startsWith("ERROR") == true))
             ) {
+                val bannerPair = if (state.syncStatus == "SYNCING") AllSetTheme.colors.callOutgoing else AllSetTheme.colors.syncFailed
                 Surface(
                     shape = CallogShapes.subtle,
-                    color = if (state.syncStatus == "SYNCING") AllSetBlue.copy(alpha = 0.12f) else Red500.copy(alpha = 0.12f),
+                    color = bannerPair.container,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 8.dp)
@@ -277,14 +296,14 @@ fun ContactsContent(
                         Icon(
                             imageVector = if (state.syncStatus == "SYNCING") Icons.Default.Sync else Icons.Default.CloudOff,
                             contentDescription = null,
-                            tint = if (state.syncStatus == "SYNCING") AllSetBlue else Red500,
+                            tint = bannerPair.content,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (state.syncStatus == "SYNCING") "Syncing global contacts from Supabase..." else (state.syncStatus ?: ""),
+                            text = if (state.syncStatus == "SYNCING") "Syncing CRM contacts..." else (state.syncStatus ?: ""),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            color = bannerPair.content,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

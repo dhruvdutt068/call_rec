@@ -177,7 +177,7 @@ fun DashboardContent(
                 Text(
                     text = simDetailText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isSimValid) AllSetTeal else Red500,
+                    color = if (isSimValid) AllSetTheme.colors.success else AllSetTheme.colors.danger,
                     fontWeight = FontWeight.Medium
                 )
             }

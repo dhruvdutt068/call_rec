@@ -1,47 +1,36 @@
 package com.example.callog
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PhoneInTalk
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.rememberNavController
-import com.example.callog.core.telecom.TelecomRoleHelper
 import com.example.callog.core.utils.ConnectionState
 import com.example.callog.core.utils.ConnectivityService
 import com.example.callog.domain.repository.AuthRepository
 import com.example.callog.domain.service.SyncManager
-import com.example.callog.presentation.navigation.NavGraph
-import com.example.callog.presentation.theme.*
-import dagger.hilt.android.AndroidEntryPoint
-import androidx.activity.viewModels
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.callog.presentation.components.OngoingCallBanner
+import com.example.callog.presentation.navigation.NavGraph
+import com.example.callog.presentation.theme.CallogTheme
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -61,11 +50,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+
         // Handle deep links from InCallActivity or external intents
         callViewModel.handleDeepLink(intent?.data)
 
-        // Schedule periodic background sync to run every 15 minutes in the background
+        // Schedule periodic background sync every 15 minutes
         syncManager.schedulePeriodicSync(15)
 
         // Trigger an immediate sync on app launch only if authenticated
@@ -100,36 +89,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            // Permission requester for full telephony & call management
-            val permissionsToRequest = remember {
-                val perms = mutableListOf(
-                    Manifest.permission.CALL_PHONE,
-                    Manifest.permission.READ_PHONE_STATE,
-                    Manifest.permission.READ_CALL_LOG,
-                    Manifest.permission.READ_CONTACTS,
-                    Manifest.permission.RECORD_AUDIO
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
-                    perms.add(Manifest.permission.READ_MEDIA_AUDIO)
-                } else {
-                    perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    perms.add(Manifest.permission.ANSWER_PHONE_CALLS)
-                    perms.add(Manifest.permission.MANAGE_OWN_CALLS)
-                }
-                perms.toTypedArray()
-            }
-
-            val permissionLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestMultiplePermissions()
-            ) { /* Permissions granted/denied callback */ }
-
-            LaunchedEffect(Unit) {
-                permissionLauncher.launch(permissionsToRequest)
-            }
-
             val activeCall by callViewModel.activeCallSession.collectAsStateWithLifecycle()
             val allCalls by callViewModel.callSessions.collectAsStateWithLifecycle()
 
@@ -141,8 +100,10 @@ class MainActivity : ComponentActivity() {
                     val navController = rememberNavController()
                     val analyticsViewModel = hiltViewModel<com.example.callog.presentation.viewmodel.AnalyticsViewModel>()
 
+                    val hasOngoingCallBanner = activeCall != null && !activeCall!!.isTerminated
+
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Ongoing / Active Call Banner for 1-tap return to InCallActivity with multi-call swap
+                        // Inset-safe Ongoing Call Banner for 1-tap return to InCallActivity
                         OngoingCallBanner(
                             session = activeCall,
                             otherSessions = allCalls,
@@ -150,8 +111,18 @@ class MainActivity : ComponentActivity() {
                             onDisconnect = { callViewModel.disconnectActiveCall(it) }
                         )
 
-                        // Main Navigation Container
-                        Box(modifier = Modifier.weight(1f)) {
+                        // Main Navigation Container — consumes statusBars when banner already applied them
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (hasOngoingCallBanner) {
+                                        Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        ) {
                             NavGraph(
                                 navController = navController,
                                 callViewModel = callViewModel,

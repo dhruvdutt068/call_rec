@@ -13,9 +13,11 @@ import androidx.core.app.Person as CompatPerson
 import com.example.callog.CallVaultApp
 import com.example.callog.R
 import com.example.callog.domain.call.CallSessionState
+import com.example.callog.domain.call.PostCallContext
 import com.example.callog.domain.model.LeadPriority
 import com.example.callog.domain.model.LeadStatus
 import com.example.callog.presentation.call.InCallActivity
+import com.example.callog.presentation.call.PostCallCrmActivity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,6 +28,7 @@ open class CallNotificationManager @Inject constructor(
 ) {
     companion object {
         const val NOTIFICATION_ID_CALL = 2001
+        const val NOTIFICATION_ID_POST_CALL = 2050
         const val NOTIFICATION_ID_MISSED_BASE = 3000
         const val EXTRA_CALL_ID = "extra_call_id"
         const val EXTRA_PHONE_NUMBER = "extra_phone_number"
@@ -325,6 +328,60 @@ open class CallNotificationManager @Inject constructor(
      */
     open fun cancelCallNotification() {
         notificationManager?.cancel(NOTIFICATION_ID_CALL)
+    }
+
+    /**
+     * Posts a high-priority heads-up Post-Call CRM Wrap-Up notification when a call ends
+     * and Android restricts background activity launch (or the screen is locked).
+     */
+    open fun showPostCallWrapUpNotification(postCallContext: PostCallContext) {
+        val openIntent = Intent(context, PostCallCrmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        postCallContext.writeToIntent(openIntent)
+
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            401,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val displayName = postCallContext.callerName.ifBlank {
+            postCallContext.phoneNumber.ifBlank { "Recent Call" }
+        }
+        val durationLabel = if (postCallContext.durationSeconds > 0) {
+            val mins = postCallContext.durationSeconds / 60
+            val secs = postCallContext.durationSeconds % 60
+            if (mins > 0) "${mins}m ${secs}s" else "${secs}s"
+        } else {
+            "Call ended"
+        }
+
+        val builder = NotificationCompat.Builder(context, CallVaultApp.POST_CALL_NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Post-Call CRM • $displayName")
+            .setContentText("$durationLabel — Tap to log outcome, notes & update CRM lead")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_edit,
+                "Update CRM",
+                pendingIntent
+            )
+
+        try {
+            notificationManager?.notify(NOTIFICATION_ID_POST_CALL, builder.build())
+        } catch (e: Exception) {
+            android.util.Log.e("CallNotificationManager", "Failed to post post-call CRM notification: ${e.message}")
+        }
+    }
+
+    open fun cancelPostCallWrapUpNotification() {
+        notificationManager?.cancel(NOTIFICATION_ID_POST_CALL)
     }
 
     private fun buildCrmSubtitle(session: CallSessionState): String {

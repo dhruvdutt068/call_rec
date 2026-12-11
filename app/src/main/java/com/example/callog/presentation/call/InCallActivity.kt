@@ -7,8 +7,10 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.callog.core.diagnostics.DeveloperLogger
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
@@ -30,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.callog.presentation.theme.CallogTheme
-import com.example.callog.presentation.theme.Red500
+import com.example.callog.presentation.theme.AllSetTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
 
@@ -58,9 +60,22 @@ class InCallActivity : ComponentActivity() {
 
         enableEdgeToEdge()
 
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    // Minimize to background rather than destroying the active call screen
+                    moveTaskToBack(true)
+                }
+            }
+        )
+
         setContent {
             val prefs = remember { getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
-            val darkTheme = remember { prefs.getBoolean("dark_theme", false) }
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = remember(systemDark) {
+                if (prefs.contains("dark_theme")) prefs.getBoolean("dark_theme", systemDark) else systemDark
+            }
 
             CallogTheme(darkTheme = darkTheme) {
                 Surface(
@@ -155,25 +170,9 @@ class InCallActivity : ComponentActivity() {
                                     )
                                 }
                                 is CallUiState.Ended -> {
-                                    PostCallSummaryScreen(
-                                        session = targetState.session,
-                                        initialNotes = liveNotes,
-                                        onSaveWrapUp = { outcome, notes, isFavorite, scheduleDays ->
-                                            viewModel.saveCallWrapUp(
-                                                session = targetState.session,
-                                                outcome = outcome,
-                                                notes = notes,
-                                                isFavorite = isFavorite,
-                                                scheduleFollowUpDays = scheduleDays
-                                            )
-                                            finishAndRemoveTask()
-                                        },
-                                        onOpenPersonDetails = { personId ->
-                                            openCanonicalPersonDetails(personId, finishCurrent = true)
-                                        },
-                                        onDismiss = {
-                                            finishAndRemoveTask()
-                                        }
+                                    CallEndedScreen(
+                                        reason = targetState.reason,
+                                        onFinish = { finishAndRemoveTask() }
                                     )
                                 }
                             }
@@ -211,12 +210,6 @@ class InCallActivity : ComponentActivity() {
                 DeveloperLogger.error("INCALL_ACTIVITY", "Failed to enter PiP mode: ${e.message}", e)
             }
         }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        // If back is pressed during an in-call session, minimize to background rather than destroying the call
-        moveTaskToBack(true)
     }
 
     private fun minimizeToApp() {
@@ -266,17 +259,18 @@ fun CallEndedScreen(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val dangerPair = AllSetTheme.colors.syncFailed
             Box(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(Red500.copy(alpha = 0.15f)),
+                    .background(dangerPair.container),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.CallEnd,
                     contentDescription = null,
-                    tint = Red500,
+                    tint = dangerPair.content,
                     modifier = Modifier.size(36.dp)
                 )
             }

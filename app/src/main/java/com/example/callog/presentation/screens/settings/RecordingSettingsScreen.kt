@@ -93,7 +93,7 @@ fun RecordingSettingsScreen(
                         text = "Call Recording Onboarding",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Slate50
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 },
                 navigationIcon = {
@@ -101,16 +101,16 @@ fun RecordingSettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = Slate100
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Slate900
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             )
         },
-        containerColor = Slate950,
+        containerColor = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize()
     ) { paddingValues ->
         Column(
@@ -139,19 +139,19 @@ fun RecordingSettingsScreen(
                                 text = "${capabilityInfo.manufacturer} ${capabilityInfo.model}",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Slate50
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
                                 text = "Platform: ${capabilityInfo.oemType.displayName} (Android ${Build.VERSION.RELEASE})",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate400
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
                         val (badgeText, badgeColor) = if (capabilityInfo.isNativeRecordingSupported) {
-                            "Supported" to Green500
+                            "Supported" to AllSetTheme.colors.success
                         } else {
-                            "Manual" to Amber500
+                            "Manual" to AllSetTheme.colors.warning
                         }
 
                         Box(
@@ -169,12 +169,12 @@ fun RecordingSettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(color = Slate800)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
                     Text(
                         text = capabilityInfo.autoRecordingDetectionNote,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Slate300,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
                     )
                 }
@@ -195,8 +195,8 @@ fun RecordingSettingsScreen(
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Teal500,
-                        contentColor = Slate950
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.background
                     )
                 ) {
                     Icon(
@@ -228,14 +228,14 @@ fun RecordingSettingsScreen(
                         Icon(
                             imageVector = Icons.Default.FormatListNumbered,
                             contentDescription = null,
-                            tint = Teal400,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = "Setup Instructions",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Slate100
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -249,20 +249,20 @@ fun RecordingSettingsScreen(
                                 modifier = Modifier
                                     .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(Teal500.copy(alpha = 0.2f)),
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "${index + 1}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Teal300
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Text(
                                 text = step,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Slate100,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -286,12 +286,12 @@ fun RecordingSettingsScreen(
                             text = "Media / Audio Access",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = Slate100
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (hasPermission) "Permission granted. Callog can observe audio recordings." else "Permission needed to discover saved recordings.",
+                            text = if (hasPermission) "Permission granted. AllSet can observe audio recordings." else "Permission needed to discover saved recordings.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (hasPermission) Green500 else Amber500
+                            color = if (hasPermission) AllSetTheme.colors.success else AllSetTheme.colors.warning
                         )
                     }
 
@@ -299,7 +299,7 @@ fun RecordingSettingsScreen(
                         OutlinedButton(
                             onClick = { permissionLauncher.launch(requiredPermission) },
                             shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber500)
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AllSetTheme.colors.warning)
                         ) {
                             Text("Grant")
                         }
@@ -307,7 +307,7 @@ fun RecordingSettingsScreen(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = "Granted",
-                            tint = Green500
+                            tint = AllSetTheme.colors.success
                         )
                     }
                 }
@@ -325,12 +325,12 @@ fun RecordingSettingsScreen(
                         text = "Verify Recording Discovery",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Slate100
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Scan existing device storage directories and MediaStore to test the discovery bridge.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Slate400
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Button(
@@ -347,12 +347,12 @@ fun RecordingSettingsScreen(
                         enabled = !isScanning && hasPermission,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Slate800, contentColor = Slate100)
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)
                     ) {
                         if (isScanning) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
-                                color = Slate100,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -369,7 +369,7 @@ fun RecordingSettingsScreen(
                             text = "Found ${scanResultCount} call recording(s) on device storage.",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (scanResultCount!! > 0) Green500 else Amber500
+                            color = if (scanResultCount!! > 0) AllSetTheme.colors.success else AllSetTheme.colors.warning
                         )
                     }
                 }
@@ -386,13 +386,13 @@ fun RecordingSettingsScreen(
                 Icon(
                     imageVector = Icons.Default.Shield,
                     contentDescription = null,
-                    tint = Slate500,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Privacy Note: Callog only accesses audio files generated by your device's built-in dialer or manually chosen folders. Calls are matched locally using call timestamps and phone numbers. Local files are verified with SHA-256 before synchronization.",
+                    text = "Privacy Note: AllSet only accesses audio files generated by your device's built-in dialer or manually chosen folders. Calls are matched locally using call timestamps and phone numbers. Local files are verified with SHA-256 before synchronization.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Slate400,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 16.sp
                 )
             }

@@ -55,7 +55,8 @@ class CallSessionManager @Inject constructor(
     private val recordingRepository: com.example.callog.domain.repository.RecordingRepository,
     private val contactRingtoneSyncManager: com.example.callog.data.provider.ContactRingtoneSyncManager? = null,
     private val leadMasterDao: com.example.callog.data.local.dao.LeadMasterDao? = null,
-    private val crmRepository: com.example.callog.domain.crm.repository.CrmRepository? = null
+    private val crmRepository: com.example.callog.domain.crm.repository.CrmRepository? = null,
+    private val postCallTriggerCoordinator: PostCallTriggerCoordinator? = null
 ) {
     companion object {
         private const val TAG = "CallSessionManager"
@@ -65,7 +66,13 @@ class CallSessionManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tickerJob: Job? = null
     private val crmResolutionJobs = ConcurrentHashMap<String, Job>()
+    @Volatile
+    private var activeLiveNotes: String = ""
     val recordingState: StateFlow<com.example.callog.domain.call.CallRecordingState> = callRecordingController.recordingState
+
+    fun setActiveLiveNotes(notes: String) {
+        activeLiveNotes = notes
+    }
 
     private var telecomController: TelecomCallController? = null
 
@@ -535,6 +542,7 @@ class CallSessionManager @Inject constructor(
         val isSimulated = callId.startsWith("sim_")
         when (state) {
             CallState.RINGING -> {
+                postCallTriggerCoordinator?.onCallActivityObserved()
                 if (session != null) {
                     notificationManager.showIncomingCallNotification(session)
                 }
@@ -583,6 +591,7 @@ class CallSessionManager @Inject constructor(
                 launchInCallActivity(isSimulated)
             }
             CallState.ACTIVE -> {
+                postCallTriggerCoordinator?.onCallActivityObserved()
                 ringtoneController.stopRingtone()
                 callHapticManager.vibrateCallConnected()
                 proximityController.onCallStateOrRouteChanged(true, _audioState.value.route)
@@ -592,6 +601,7 @@ class CallSessionManager @Inject constructor(
                 launchInCallActivity(isSimulated)
             }
             CallState.CONNECTING, CallState.ON_HOLD -> {
+                postCallTriggerCoordinator?.onCallActivityObserved()
                 if (session != null) {
                     notificationManager.showActiveCallNotification(session)
                 }
@@ -617,7 +627,14 @@ class CallSessionManager @Inject constructor(
                 // Staggered OEM recording scans to capture newly written audio file from native dialer
                 triggerPostCallRecordingScans(callId)
 
-                // Auto clean up after brief timeout so UI can show "Call Ended"
+                // Launch dedicated Post-Call CRM Summary Hub before tearing down the live call session
+                if (session != null) {
+                    val notesToCarry = activeLiveNotes
+                    activeLiveNotes = ""
+                    postCallTriggerCoordinator?.onSessionCallEnded(session, liveNotes = notesToCarry)
+                }
+
+                // Auto clean up after brief timeout so InCallActivity closes cleanly behind PostCallCrmActivity
                 scope.launch {
                     delay(1500)
                     onTelecomCallRemoved(callId)
@@ -758,8 +775,9 @@ class CallSessionManager @Inject constructor(
                     }
                     handleStateChange(callId, CallState.DISCONNECTED)
                 } else {
-                    // Call was handled via external native dialer: trigger OEM recording scan
+                    // Call was handled via external native dialer: trigger OEM recording scan & Post-Call CRM Hub
                     triggerPostCallRecordingScans(callId)
+                    postCallTriggerCoordinator?.onNativeCallIdleDetected(number)
                 }
             }
             else -> {}

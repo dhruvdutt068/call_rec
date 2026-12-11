@@ -78,10 +78,11 @@ fun DeviceContactDetailsScreen(
         if (contactRingtoneCoordinator == null) return
         coroutineScope.launch {
             isRingtoneLoading = true
+            val phones = contact?.phoneNumbers?.map { it.number }.orEmpty()
             val res = if (uriString != null) {
-                contactRingtoneCoordinator.assignRingtone(androidContactId, uriString)
+                contactRingtoneCoordinator.assignRingtone(androidContactId, uriString, phones)
             } else {
-                contactRingtoneCoordinator.resetToDefault(androidContactId)
+                contactRingtoneCoordinator.resetToDefault(androidContactId, phones)
             }
             when (res) {
                 is ContactOperationResult.Success -> {

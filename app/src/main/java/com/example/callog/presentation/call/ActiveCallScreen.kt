@@ -2,17 +2,22 @@ package com.example.callog.presentation.call
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
@@ -21,13 +26,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -39,8 +44,9 @@ import com.example.callog.domain.model.LeadPriority
 import com.example.callog.domain.model.LeadStatus
 import com.example.callog.presentation.components.ContactAvatar
 import com.example.callog.presentation.theme.*
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ActiveCallScreen(
     session: CallSessionState,
@@ -87,7 +93,7 @@ fun ActiveCallScreen(
     val formattedDuration = remember(session.durationSeconds) {
         val minutes = session.durationSeconds / 60
         val seconds = session.durationSeconds % 60
-        String.format("%02d:%02d", minutes, seconds)
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
 
     val stateLabel = when (session.state) {
@@ -98,138 +104,147 @@ fun ActiveCallScreen(
         else -> formattedDuration
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
-            .padding(horizontal = 20.dp, vertical = 24.dp)
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
-        // Top Action Bar (Minimize, PiP, Live Notes, SIM)
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Top Action Bar (Minimize, PiP, Live Notes) — 48dp minimum touch targets, compact-screen & font-scale safe
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (onMinimize != null) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.clickable { onMinimize() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.padding(end = if (onMinimize != null || onEnterPip != null) 8.dp else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onMinimize != null) {
+                        Surface(
+                            onClick = onMinimize,
+                            shape = CallogShapes.pill,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = AllSetSpacing.minTouchTarget,
+                                minHeight = AllSetSpacing.minTouchTarget
+                            )
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Minimize to App",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Minimize to App",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "CRM App",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (onEnterPip != null) {
+                        Surface(
+                            onClick = onEnterPip,
+                            shape = CallogShapes.pill,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = AllSetSpacing.minTouchTarget,
+                                minHeight = AllSetSpacing.minTouchTarget
                             )
-                            Text(
-                                text = "CRM App",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureInPicture,
+                                    contentDescription = "Picture in Picture",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "PiP",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
 
-                if (onEnterPip != null) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.clickable { onEnterPip() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PictureInPicture,
-                                contentDescription = "Picture in Picture",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "PiP",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Live Notes toggle button
+                val notesPair = AllSetTheme.colors.leadWarm
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (liveNotes.isNotBlank()) AllSetAmber.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.clickable { showLiveNotesSheet = true }
+                    onClick = { showLiveNotesSheet = true },
+                    shape = CallogShapes.pill,
+                    color = if (liveNotes.isNotBlank()) notesPair.container else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = AllSetSpacing.minTouchTarget,
+                        minHeight = AllSetSpacing.minTouchTarget
+                    )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.EditNote,
                             contentDescription = "Live Call Notes",
-                            tint = if (liveNotes.isNotBlank()) AllSetAmber else MaterialTheme.colorScheme.primary,
+                            tint = if (liveNotes.isNotBlank()) notesPair.content else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = if (liveNotes.isNotBlank()) "Notes •" else "Notes",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (liveNotes.isNotBlank()) AllSetAmber else MaterialTheme.colorScheme.primary
+                            color = if (liveNotes.isNotBlank()) notesPair.content else MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-
-                // SIM Info badge
-                session.simInfo?.let { sim ->
-                    SimBadge(sim = sim)
-                }
             }
-        }
 
+        // Scrollable Caller Info & CRM Context (never overlaps top pills or bottom controls)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .padding(top = 56.dp)
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 12.dp)
         ) {
             // State / Duration display
             Text(
                 text = stateLabel,
-                style = MaterialTheme.typography.titleMedium,
+                style = CallogTypography.timer,
                 fontWeight = FontWeight.Bold,
-                color = if (session.isOnHold) AllSetAmber else MaterialTheme.colorScheme.primary,
+                color = if (session.isOnHold) AllSetTheme.colors.warning else MaterialTheme.colorScheme.primary,
                 letterSpacing = 1.sp
             )
 
@@ -276,17 +291,17 @@ fun ActiveCallScreen(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = session.phoneNumber,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Badges Row
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Badges Row (compact-screen safe FlowRow)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (session.crmStatus != LeadStatus.UNKNOWN) {
                     CrmStatusChip(status = session.crmStatus)
@@ -294,14 +309,18 @@ fun ActiveCallScreen(
                 if (session.priority == LeadPriority.URGENT || session.priority == LeadPriority.HIGH) {
                     CrmPriorityChip(priority = session.priority)
                 }
+                session.simInfo?.let { sim ->
+                    SimBadge(sim = sim)
+                }
             }
 
             // CRM Context Summary (if available)
             if (session.recentInteractionSummary != null || session.pendingFollowUp != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = CallogShapes.card,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp)
@@ -330,7 +349,7 @@ fun ActiveCallScreen(
                                 Text(
                                     text = session.recentInteractionSummary,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -342,15 +361,16 @@ fun ActiveCallScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.EventNote,
+                                    imageVector = Icons.AutoMirrored.Filled.EventNote,
                                     contentDescription = null,
-                                    tint = AllSetAmber,
+                                    tint = AllSetTheme.colors.leadWarm.content,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = session.pendingFollowUp,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = AllSetTheme.colors.leadWarm.content,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -386,12 +406,11 @@ fun ActiveCallScreen(
             }
         }
 
-        // Call Control Grid at Bottom
+        // Call Control Grid at Bottom (inset-safe above system navigation bar)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp),
+                .padding(top = 8.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Multi-Call Active / Held Line Card
@@ -477,21 +496,24 @@ fun ActiveCallScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // End Call Button (Large Red Circle)
-            IconButton(
+            // End Call Button (Large Danger Circle)
+            val dangerBg = AllSetTheme.colors.danger
+            val dangerFg = AllSetTheme.colors.onDanger
+            FilledIconButton(
                 onClick = { onAction(CallAction.Disconnect(session.callId)) },
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(Red500)
+                modifier = Modifier.size(72.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = dangerBg,
+                    contentColor = dangerFg
+                )
             ) {
                 Icon(
                     imageVector = Icons.Default.CallEnd,
                     contentDescription = "End Call",
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 )
             }
+        }
         }
 
         // DTMF Keypad Bottom Sheet
@@ -538,7 +560,7 @@ fun ActiveCallScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LiveNotesBottomSheet(
     notes: String,
@@ -555,6 +577,7 @@ fun LiveNotesBottomSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -568,7 +591,7 @@ fun LiveNotesBottomSheet(
                     Icon(
                         imageVector = Icons.Default.EditNote,
                         contentDescription = null,
-                        tint = AllSetAmber
+                        tint = AllSetTheme.colors.leadWarm.content
                     )
                     Text(
                         text = "In-Call Scratchpad",
@@ -595,9 +618,10 @@ fun LiveNotesBottomSheet(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val quickTags = listOf("Interested", "Budget Issue", "Callback Later")
                 quickTags.forEach { tag ->
@@ -612,7 +636,7 @@ fun LiveNotesBottomSheet(
                             }
                             onNotesChange(updated)
                         },
-                        label = { Text(tag, style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(tag, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                     )
                 }
             }
@@ -650,7 +674,7 @@ fun PipCallScreen(
     val formattedDuration = remember(session.durationSeconds) {
         val minutes = session.durationSeconds / 60
         val seconds = session.durationSeconds % 60
-        String.format("%02d:%02d", minutes, seconds)
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
 
     val displayName = session.callerDisplayName.ifBlank {
@@ -687,16 +711,16 @@ fun PipCallScreen(
                 ) {
                     Text(
                         text = if (session.isOnHold) "On Hold" else formattedDuration,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
                         fontWeight = FontWeight.SemiBold,
-                        color = if (session.isOnHold) AllSetAmber else MaterialTheme.colorScheme.primary
+                        color = if (session.isOnHold) AllSetTheme.colors.warning else MaterialTheme.colorScheme.primary
                     )
                     if (session.recordingState is CallRecordingState.Recording) {
                         Text(
-                            text = "• 🔴 Rec",
+                            text = "• Rec",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Red500
+                            color = AllSetTheme.colors.danger
                         )
                     }
                 }
@@ -741,17 +765,17 @@ fun PipCallScreen(
                 }
 
                 // End Call
-                IconButton(
+                FilledIconButton(
                     onClick = { onAction(CallAction.Disconnect(session.callId)) },
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Red500)
+                    modifier = Modifier.size(36.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = AllSetTheme.colors.danger,
+                        contentColor = AllSetTheme.colors.onDanger
+                    )
                 ) {
                     Icon(
                         imageVector = Icons.Default.CallEnd,
                         contentDescription = "End Call",
-                        tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -819,15 +843,17 @@ fun RecordControlButton(
         label = "recordingPulse"
     )
 
+    val dangerColor = AllSetTheme.colors.danger
+    val onDangerColor = AllSetTheme.colors.onDanger
     val (bgColor, iconColor, labelText, accessibilityDesc) = when (recordingState) {
         is CallRecordingState.Recording -> {
             val totalSeconds = (recordingState.elapsedMillis / 1000L).coerceAtLeast(0L)
             val mins = totalSeconds / 60
             val secs = totalSeconds % 60
-            val formattedTime = String.format("%02d:%02d", mins, secs)
+            val formattedTime = String.format(Locale.US, "%02d:%02d", mins, secs)
             Quadruple(
-                Red500,
-                Color.White,
+                dangerColor,
+                onDangerColor,
                 formattedTime,
                 "Stop call recording. Recording for $totalSeconds seconds"
             )
@@ -850,8 +876,8 @@ fun RecordControlButton(
         }
         is CallRecordingState.Saved -> {
             Quadruple(
-                CallogSemanticColors.LeadCold.copy(alpha = 0.2f),
-                CallogSemanticColors.LeadCold,
+                AllSetTheme.colors.recordingSaved.container,
+                AllSetTheme.colors.recordingSaved.content,
                 "Saved",
                 "Call recording saved"
             )
@@ -859,7 +885,7 @@ fun RecordControlButton(
         is CallRecordingState.Error -> {
             Quadruple(
                 MaterialTheme.colorScheme.errorContainer,
-                MaterialTheme.colorScheme.error,
+                MaterialTheme.colorScheme.onErrorContainer,
                 "Retry",
                 "Call recording error: ${recordingState.message}"
             )
@@ -890,7 +916,7 @@ fun RecordControlButton(
                 .size(60.dp)
                 .clip(CircleShape)
                 .background(if (isRecording) bgColor.copy(alpha = recordingPulse) else bgColor)
-                .border(1.dp, if (isRecording) Red500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), CircleShape)
+                .border(1.dp, if (isRecording) dangerColor.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
@@ -922,7 +948,7 @@ fun RecordControlButton(
                     Icon(
                         imageVector = Icons.Default.FiberManualRecord,
                         contentDescription = accessibilityDesc,
-                        tint = if (recordingState is CallRecordingState.Idle) Red500 else iconColor,
+                        tint = if (recordingState is CallRecordingState.Idle) dangerColor else iconColor,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -931,8 +957,8 @@ fun RecordControlButton(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = labelText,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isRecording) Red500 else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall.tabular(),
+            color = if (isRecording) dangerColor else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = if (isRecording) FontWeight.Bold else FontWeight.Normal
         )
     }
@@ -955,15 +981,16 @@ fun RecordingStatusBadge(
         label = "pulseAlpha"
     )
 
+    val recPair = AllSetTheme.colors.recordingActive
     val (bgColor, contentColor, text, subtext) = when (recordingState) {
         is CallRecordingState.Recording -> {
             val totalSeconds = (recordingState.elapsedMillis / 1000L).coerceAtLeast(0L)
             val mins = totalSeconds / 60
             val secs = totalSeconds % 60
-            val formattedTime = String.format("%02d:%02d", mins, secs)
+            val formattedTime = String.format(Locale.US, "%02d:%02d", mins, secs)
             Quadruple(
-                Red500.copy(alpha = 0.15f),
-                Red500,
+                recPair.container,
+                recPair.content,
                 "Recording Call",
                 formattedTime
             )
@@ -971,7 +998,7 @@ fun RecordingStatusBadge(
         is CallRecordingState.Starting -> {
             Quadruple(
                 MaterialTheme.colorScheme.primaryContainer,
-                MaterialTheme.colorScheme.primary,
+                MaterialTheme.colorScheme.onPrimaryContainer,
                 "Starting Recording…",
                 null
             )
@@ -986,8 +1013,8 @@ fun RecordingStatusBadge(
         }
         is CallRecordingState.Saved -> {
             Quadruple(
-                CallogSemanticColors.LeadCold.copy(alpha = 0.15f),
-                CallogSemanticColors.LeadCold,
+                AllSetTheme.colors.recordingSaved.container,
+                AllSetTheme.colors.recordingSaved.content,
                 "Recording Saved",
                 null
             )
@@ -995,7 +1022,7 @@ fun RecordingStatusBadge(
         is CallRecordingState.Error -> {
             Quadruple(
                 MaterialTheme.colorScheme.errorContainer,
-                MaterialTheme.colorScheme.error,
+                MaterialTheme.colorScheme.onErrorContainer,
                 "Recording Error",
                 recordingState.message
             )
@@ -1015,13 +1042,14 @@ fun RecordingStatusBadge(
 
     if (text.isNotBlank()) {
         Surface(
+            onClick = onClick,
             shape = RoundedCornerShape(20.dp),
             color = bgColor,
-            border = androidx.compose.foundation.BorderStroke(1.dp, contentColor.copy(alpha = 0.3f)),
-            modifier = modifier.clickable(onClick = onClick)
+            border = BorderStroke(1.dp, contentColor.copy(alpha = 0.3f)),
+            modifier = modifier
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1030,7 +1058,7 @@ fun RecordingStatusBadge(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(Red500.copy(alpha = pulseAlpha))
+                            .background(recPair.content.copy(alpha = pulseAlpha))
                     )
                 } else if (recordingState is CallRecordingState.Starting || recordingState is CallRecordingState.Stopping) {
                     CircularProgressIndicator(
@@ -1057,7 +1085,7 @@ fun RecordingStatusBadge(
                 if (subtext != null) {
                     Text(
                         text = subtext,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
                         fontWeight = FontWeight.SemiBold,
                         color = contentColor
                     )
@@ -1108,7 +1136,7 @@ fun DtmfKeypadView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = AllSetSpacing.minTouchTarget)
                 .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -1119,23 +1147,24 @@ fun DtmfKeypadView(
                 ) {
                     Text(
                         text = typedDigits,
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.tabular(),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         letterSpacing = 3.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     IconButton(
                         onClick = { typedDigits = "" },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(AllSetSpacing.minTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Clear",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -1184,10 +1213,11 @@ fun DtmfKeypadView(
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(name = "Active Call Screen Light", showBackground = true)
+@Preview(name = "Active Call Light 360dp", showBackground = true, widthDp = 360)
+@Preview(name = "Active Call Light 360dp 130% Font", showBackground = true, widthDp = 360, fontScale = 1.3f)
 @Composable
 fun ActiveCallScreenPreview() {
-    CallogTheme {
+    CallogTheme(darkTheme = false) {
         ActiveCallScreen(
             session = CallSessionState(
                 callId = "call_101",
@@ -1207,16 +1237,26 @@ fun ActiveCallScreenPreview() {
                     carrierName = "Jio 5G",
                     displayName = "Work SIM",
                     phoneNumber = "+919876543210"
-                )
+                ),
+                recentInteractionSummary = "Discussed Q4 enterprise pricing on Monday",
+                pendingFollowUp = "Send revised SLA quote before 5 PM"
             ),
             otherSessions = emptyList(),
             onAction = {},
-            onOpenPersonDetails = {}
+            onOpenPersonDetails = {},
+            onMinimize = {},
+            onEnterPip = {},
+            liveNotes = "Interested in annual plan"
         )
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(name = "Active Call Screen Dark", showBackground = true)
+@Preview(
+    name = "Active Call Dark 360dp",
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    showBackground = true,
+    widthDp = 360
+)
 @Composable
 fun ActiveCallScreenDarkPreview() {
     CallogTheme(darkTheme = true) {
@@ -1232,16 +1272,29 @@ fun ActiveCallScreenDarkPreview() {
                 state = CallState.ACTIVE,
                 durationSeconds = 85,
                 isMuted = true,
-                isSpeakerOn = true
+                isSpeakerOn = true,
+                personId = "person_456",
+                capabilities = com.example.callog.domain.call.CallCapabilities(canHold = true, canMute = true),
+                simInfo = com.example.callog.sim.SimInfo(
+                    subscriptionId = 2,
+                    slotIndex = 1,
+                    carrierName = "Airtel",
+                    displayName = "Sales SIM",
+                    phoneNumber = "+919123456789"
+                ),
+                recentInteractionSummary = "Requested fleet onboarding timeline",
+                pendingFollowUp = "Schedule technical demo next week"
             ),
             otherSessions = emptyList(),
             onAction = {},
-            onOpenPersonDetails = {}
+            onOpenPersonDetails = {},
+            onMinimize = {},
+            onEnterPip = {}
         )
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(name = "DTMF Keypad Preview", showBackground = true)
+@Preview(name = "DTMF Keypad Preview", showBackground = true)
 @Composable
 fun DtmfKeypadPreview() {
     CallogTheme {
@@ -1254,7 +1307,7 @@ fun DtmfKeypadPreview() {
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(name = "Call Control Button", showBackground = true)
+@Preview(name = "Call Control Button", showBackground = true)
 @Composable
 fun CallControlButtonPreview() {
     CallogTheme {

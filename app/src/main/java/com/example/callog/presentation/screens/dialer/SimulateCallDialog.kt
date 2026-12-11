@@ -42,9 +42,9 @@ fun SimulateCallBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Slate900,
-        contentColor = Slate50,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Slate700) }
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) }
     ) {
         Column(
             modifier = Modifier
@@ -63,12 +63,12 @@ fun SimulateCallBottomSheet(
                         text = "Quick Call Simulator",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = Slate50
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = "Test incoming & outgoing in-call flows instantly",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Slate400
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -78,7 +78,7 @@ fun SimulateCallBottomSheet(
                         onNavigateToStudio()
                     }
                 ) {
-                    Text("Open Studio", color = Teal300, fontWeight = FontWeight.Bold)
+                    Text("Open Studio", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -87,12 +87,12 @@ fun SimulateCallBottomSheet(
                 value = phoneNumberInput,
                 onValueChange = { phoneNumberInput = it },
                 label = { Text("Target Phone Number") },
-                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = Teal300) },
+                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Teal300,
-                    unfocusedBorderColor = Slate700
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                 )
             )
 
@@ -115,10 +115,10 @@ fun SimulateCallBottomSheet(
                             .clickable { selectedSimSlot = index }
                             .border(
                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) Teal300 else Slate700,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                 shape = RoundedCornerShape(8.dp)
                             ),
-                        color = if (isSelected) Teal500.copy(alpha = 0.15f) else Slate800
+                        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Row(
                             modifier = Modifier.padding(10.dp),
@@ -127,7 +127,7 @@ fun SimulateCallBottomSheet(
                             Icon(
                                 imageVector = Icons.Default.SimCard,
                                 contentDescription = null,
-                                tint = if (isSelected) Teal300 else Slate400,
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -135,7 +135,7 @@ fun SimulateCallBottomSheet(
                                 text = sim.displayName.ifBlank { "SIM ${index + 1}" },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) Slate50 else Slate300
+                                color = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -146,7 +146,7 @@ fun SimulateCallBottomSheet(
             Text(
                 text = "Simulation Triggers",
                 style = MaterialTheme.typography.labelMedium,
-                color = Slate400
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Row(
@@ -157,7 +157,7 @@ fun SimulateCallBottomSheet(
                     title = "Simulate Incoming",
                     subtitle = "Ringing -> Answer/Decline",
                     icon = Icons.Default.CallReceived,
-                    color = Teal500,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         val config = SimulatedCallConfig(
@@ -205,7 +205,7 @@ fun SimulateCallBottomSheet(
                     title = "Missed Call",
                     subtitle = "Rings 4s then hangs up",
                     icon = Icons.Default.PhoneMissed,
-                    color = Amber500,
+                    color = AllSetTheme.colors.warning,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         val config = SimulatedCallConfig(
@@ -227,7 +227,7 @@ fun SimulateCallBottomSheet(
                     title = "VIP Inbound",
                     subtitle = "Hot Lead CRM Preset",
                     icon = Icons.Default.Star,
-                    color = Teal300,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         simulatorManager.launchPreset(SimulationPreset.VIP_INCOMING, selectedSimSlot)
@@ -253,7 +253,7 @@ private fun QuickActionButton(
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
-        color = Slate800,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(
@@ -269,8 +269,8 @@ private fun QuickActionButton(
             ) {
                 Icon(imageVector = icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
             }
-            Text(text = title, fontWeight = FontWeight.Bold, color = Slate50, style = MaterialTheme.typography.bodyMedium)
-            Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = Slate400)
+            Text(text = title, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.bodyMedium)
+            Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

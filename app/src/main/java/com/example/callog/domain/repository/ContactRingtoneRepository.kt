@@ -59,4 +59,25 @@ interface ContactRingtoneRepository {
      * and performs read-after-write verification.
      */
     suspend fun resetToDefaultRingtone(contactId: String): ContactOperationResult
+
+    /**
+     * Resolves an existing Android ContactsContract contact ID for the given [phoneNumber],
+     * or null if not saved on this device.
+     */
+    suspend fun findContactIdByPhone(phoneNumber: String): String? = null
+
+    /**
+     * Resolves an existing Android contact for [phoneNumber], or creates a new Callog CRM contact
+     * in Android ContactsContract so custom ringtones work natively with the system dialer.
+     */
+    suspend fun ensureContactExistsForPhone(
+        displayName: String,
+        phoneNumber: String
+    ): ContactOperationResult = ContactOperationResult.Error("Contact creation not supported")
+
+    /**
+     * Batch-queries all device contacts that currently have a non-empty CUSTOM_RINGTONE URI.
+     * Returns a map of androidContactId -> ringtoneUriString.
+     */
+    suspend fun queryAllCustomRingtones(): Map<String, String> = emptyMap()
 }

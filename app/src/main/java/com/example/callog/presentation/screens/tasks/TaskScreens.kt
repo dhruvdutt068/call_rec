@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.*
@@ -23,12 +24,18 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.callog.data.local.entity.LeadTaskEntity
 import com.example.callog.domain.model.LeadTaskWithLead
+import com.example.callog.presentation.components.CrmFieldChange
+import com.example.callog.presentation.components.CrmUpdateConfirmationDialog
 import com.example.callog.presentation.components.ExpressiveEmptyState
 import com.example.callog.presentation.components.ExpressiveSegmentedButtonGroup
 import com.example.callog.presentation.components.ExpressiveSegmentedButtonItem
 import com.example.callog.presentation.components.GlassyCard
-import com.example.callog.presentation.components.PriorityPill
+import com.example.callog.presentation.components.PendingCrmUpdate
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
 import java.text.SimpleDateFormat
@@ -36,6 +43,57 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+private fun taskTypeIcon(rawType: String): ImageVector = when (rawType.trim().lowercase()) {
+    "call", "first_call", "callback" -> Icons.Default.Call
+    "whatsapp", "wa" -> Icons.AutoMirrored.Filled.Chat
+    "visit", "site_visit", "site-visit" -> Icons.Default.LocationOn
+    "followup", "follow_up", "follow-up" -> Icons.Default.EventRepeat
+    else -> Icons.Default.TaskAlt
+}
+
+@Composable
+private fun taskTypeAccentColor(rawType: String): Color = when (rawType.trim().lowercase()) {
+    "call", "first_call", "callback" -> MaterialTheme.colorScheme.primary
+    "whatsapp", "wa" -> CallogSemanticColors.SyncSuccess
+    "visit", "site_visit", "site-visit" -> CallogSemanticColors.LeadWarm
+    "followup", "follow_up", "follow-up" -> MaterialTheme.colorScheme.tertiary
+    else -> MaterialTheme.colorScheme.secondary
+}
+
+@Composable
+private fun TaskTypeBadge(
+    taskType: String,
+    modifier: Modifier = Modifier
+) {
+    val accent = taskTypeAccentColor(taskType)
+    Surface(
+        color = accent.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = taskTypeIcon(taskType),
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = LeadTaskEntity.formatTaskTypeLabel(taskType),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
 
 private fun formatTaskDateDisplay(iso: String): String {
     if (iso.isBlank()) return "No due date"
@@ -60,63 +118,54 @@ fun TaskListScreen(
     onCreateTaskClick: () -> Unit,
     onTaskClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    isEmbedded: Boolean = false,
+    onBackClick: (() -> Unit)? = null,
     viewModel: CallViewModel = hiltViewModel()
 ) {
     val tasks by viewModel.allLeadTasks.collectAsState()
     var selectedFilter by remember { mutableStateOf("All") }
+    var selectedTaskType by remember { mutableStateOf<String?>(null) }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    val filteredTasks = remember(tasks, selectedFilter) {
-        when (selectedFilter) {
-            "Pending" -> tasks.filter { !it.task.isCompleted }
-            "Completed" -> tasks.filter { it.task.isCompleted }
-            else -> tasks
+    LaunchedEffect(Unit) {
+        viewModel.crmUpdateFeedback.collect { feedback ->
+            snackbarHostState.showSnackbar(
+                message = feedback.message,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+
+    val availableTaskTypes = remember(tasks) {
+        tasks.map { it.task.taskType.trim().lowercase().ifBlank { "task" } }
+            .distinct()
+            .sorted()
+    }
+
+    LaunchedEffect(availableTaskTypes) {
+        if (selectedTaskType != null && selectedTaskType !in availableTaskTypes) {
+            selectedTaskType = null
+        }
+    }
+
+    val filteredTasks = remember(tasks, selectedFilter, selectedTaskType) {
+        tasks.filter { item ->
+            val matchesStatus = when (selectedFilter) {
+                "Pending" -> !item.task.isCompleted
+                "Completed" -> item.task.isCompleted
+                else -> true
+            }
+            val normalizedType = item.task.taskType.trim().lowercase().ifBlank { "task" }
+            val matchesType = selectedTaskType == null || normalizedType == selectedTaskType
+            matchesStatus && matchesType
         }
     }
 
     val pendingCount = remember(tasks) { tasks.count { !it.task.isCompleted } }
     val completedCount = remember(tasks) { tasks.count { it.task.isCompleted } }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "CRM Tasks",
-                        style = CallogTypography.sectionTitle,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                actions = {
-                    IconButton(
-                        onClick = onCreateTaskClick,
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Create Task",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onCreateTaskClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = CallogShapes.interactive
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add Task")
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
+    val contentBody: @Composable (PaddingValues) -> Unit = { innerPadding ->
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -133,8 +182,39 @@ fun TaskListScreen(
                 items = filterItems,
                 selectedKey = selectedFilter,
                 onItemSelected = { selectedFilter = it },
-                modifier = Modifier.padding(top = 8.dp)
+                modifier = Modifier.padding(top = 12.dp)
             )
+
+            if (availableTaskTypes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedTaskType == null,
+                        onClick = { selectedTaskType = null },
+                        label = { Text("All Types") }
+                    )
+                    availableTaskTypes.forEach { rawType ->
+                        FilterChip(
+                            selected = selectedTaskType == rawType,
+                            onClick = {
+                                selectedTaskType = if (selectedTaskType == rawType) null else rawType
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = taskTypeIcon(rawType),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(LeadTaskEntity.formatTaskTypeLabel(rawType)) }
+                        )
+                    }
+                }
+            }
 
             if (filteredTasks.isEmpty()) {
                 Box(
@@ -145,7 +225,7 @@ fun TaskListScreen(
                 ) {
                     ExpressiveEmptyState(
                         title = if (selectedFilter == "Completed") "No Completed Tasks" else "No CRM Tasks",
-                        description = if (selectedFilter == "Completed") "Completed lead tasks will appear here." else "Create a task linked to any lead to sync it with Supabase.",
+                        description = if (selectedFilter == "Completed") "Completed lead tasks will appear here." else "Create a follow-up task linked to any lead to stay on top of your pipeline.",
                         icon = Icons.Outlined.CheckCircle,
                         actionLabel = if (selectedFilter != "Completed") "Create Task" else null,
                         onActionClick = onCreateTaskClick
@@ -157,16 +237,42 @@ fun TaskListScreen(
                         .fillMaxWidth()
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 80.dp)
+                    contentPadding = PaddingValues(bottom = AllSetSpacing.bottomBarClearance)
                 ) {
                     items(filteredTasks, key = { it.task.id }) { item ->
                         TaskCard(
                             item = item,
                             onToggleComplete = {
-                                viewModel.toggleCrmTask(
-                                    taskId = item.task.id,
-                                    completed = !item.task.isCompleted,
-                                    outcome = item.task.outcome
+                                val nextCompleted = !item.task.isCompleted
+                                val taskTypeLabel = item.task.displayTaskType()
+                                val secondaryTitle = item.task.secondaryTitle()
+                                pendingConfirmation = PendingCrmUpdate(
+                                    title = "Confirm Task Update",
+                                    description = "Review this CRM task update before saving.",
+                                    changes = buildList {
+                                        add(CrmFieldChange("Task Type", newValue = taskTypeLabel))
+                                        if (!secondaryTitle.isNullOrBlank()) {
+                                            add(CrmFieldChange("Details", newValue = secondaryTitle))
+                                        }
+                                        if (!item.leadName.isNullOrBlank()) {
+                                            add(CrmFieldChange("Lead", newValue = item.leadName))
+                                        }
+                                        add(
+                                            CrmFieldChange(
+                                                label = "Status",
+                                                oldValue = if (item.task.isCompleted) "Completed" else "Pending",
+                                                newValue = if (nextCompleted) "Completed" else "Pending"
+                                            )
+                                        )
+                                    },
+                                    confirmButtonLabel = "Confirm Update",
+                                    onConfirm = {
+                                        viewModel.toggleCrmTask(
+                                            taskId = item.task.id,
+                                            completed = nextCompleted,
+                                            outcome = item.task.outcome
+                                        )
+                                    }
                                 )
                             },
                             onClick = { onTaskClick(item.task.id.toString()) }
@@ -176,6 +282,38 @@ fun TaskListScreen(
             }
         }
     }
+
+    if (isEmbedded) {
+        contentBody(PaddingValues(0.dp))
+    } else {
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                com.example.callog.presentation.components.AllSetTopBar(
+                    title = "CRM Tasks",
+                    onBackClick = onBackClick
+                )
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = onCreateTaskClick,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CallogShapes.card
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add Task")
+                }
+            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = MaterialTheme.colorScheme.background,
+            content = contentBody
+        )
+    }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 }
 
 @Composable
@@ -199,9 +337,7 @@ private fun TaskCard(
         onClick = onClick
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -222,19 +358,31 @@ private fun TaskCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = task.title.ifBlank { task.taskType.replaceFirstChar { it.uppercase() } },
+                    text = task.displayTaskType(),
                     style = CallogTypography.entityName,
                     color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val secondaryTitle = task.secondaryTitle()
+                if (!secondaryTitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = secondaryTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PriorityPill(priority = task.taskType.uppercase())
+                    TaskTypeBadge(taskType = task.taskType)
                     Text(
                         text = formatTaskDateDisplay(task.dueAt),
                         style = CallogTypography.denseData,
@@ -277,6 +425,7 @@ fun CreateTaskScreen(
     val leadSummaries by viewModel.leadMasterSummaries.collectAsState()
     val crmLookups by viewModel.crmLookups.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
+    val currentUserId by viewModel.currentUserId.collectAsState()
 
     var selectedLeadId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(initialContactId, leadSummaries) {
@@ -294,6 +443,13 @@ fun CreateTaskScreen(
     var title by remember { mutableStateOf("") }
     var taskType by remember { mutableStateOf("call") }
     var selectedAssigneeId by remember { mutableStateOf<String?>(null) }
+    var hasInitializedAssignee by remember { mutableStateOf(false) }
+    LaunchedEffect(currentUserId) {
+        if (!hasInitializedAssignee && !currentUserId.isNullOrBlank()) {
+            selectedAssigneeId = currentUserId
+            hasInitializedAssignee = true
+        }
+    }
 
     val defaultCal = remember {
         Calendar.getInstance().apply {
@@ -307,6 +463,7 @@ fun CreateTaskScreen(
     var selectedMinute by remember { mutableStateOf(0) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
     val displayDate = remember(selectedDateMillis) {
         SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()).format(Date(selectedDateMillis))
@@ -350,6 +507,7 @@ fun CreateTaskScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -402,16 +560,6 @@ fun CreateTaskScreen(
                 }
             }
 
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Task Title") },
-                placeholder = { Text("e.g., Follow up on property shortlist") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = CallogShapes.card,
-                singleLine = true
-            )
-
             Text(
                 text = "Task Type",
                 style = CallogTypography.sectionTitle,
@@ -419,9 +567,24 @@ fun CreateTaskScreen(
             )
             val taskTypes = listOf("call", "whatsapp", "visit", "followup")
             ExpressiveSegmentedButtonGroup(
-                items = taskTypes.map { ExpressiveSegmentedButtonItem(key = it, label = it.replaceFirstChar { c -> c.uppercase() }) },
+                items = taskTypes.map {
+                    ExpressiveSegmentedButtonItem(
+                        key = it,
+                        label = LeadTaskEntity.formatTaskTypeLabel(it)
+                    )
+                },
                 selectedKey = taskType,
                 onItemSelected = { taskType = it }
+            )
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Task Notes / Title (Optional)") },
+                placeholder = { Text("e.g., Follow up on property shortlist") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = CallogShapes.card,
+                singleLine = true
             )
 
             Text(
@@ -476,28 +639,54 @@ fun CreateTaskScreen(
             Button(
                 onClick = {
                     val targetLeadId = selectedLeadId ?: return@Button
-                    if (title.isNotBlank()) {
-                        val dueIso = buildIsoFromDateAndTime(selectedDateMillis, selectedHour, selectedMinute)
-                        viewModel.createCrmTask(
-                            leadId = targetLeadId,
-                            title = title.trim(),
-                            taskType = taskType,
-                            dueAtIso = dueIso,
-                            assigneeId = selectedAssigneeId,
-                            onDone = onTaskCreated
-                        )
-                    }
+                    val trimmedTitle = title.trim()
+                    val resolvedAssignee = selectedAssigneeId ?: currentUserId
+                    val dueIso = buildIsoFromDateAndTime(selectedDateMillis, selectedHour, selectedMinute)
+                    val leadLabel = leadSummaries.find { it.lead.id == targetLeadId }?.lead?.leadName?.ifBlank { null }
+                        ?: "Lead #$targetLeadId"
+                    val assigneeLabel = crmLookups.teamMembers.find { it.id == resolvedAssignee }?.name
+                    pendingConfirmation = PendingCrmUpdate(
+                        title = "Confirm New Task",
+                        description = "Review task details before saving to CRM.",
+                        changes = buildList {
+                            add(CrmFieldChange("Linked Lead", newValue = leadLabel))
+                            add(CrmFieldChange("Task Type", newValue = LeadTaskEntity.formatTaskTypeLabel(taskType)))
+                            if (trimmedTitle.isNotBlank()) {
+                                add(CrmFieldChange("Notes", newValue = trimmedTitle))
+                            }
+                            add(CrmFieldChange("Due", newValue = "$displayDate, $displayTime"))
+                            if (!assigneeLabel.isNullOrBlank()) {
+                                add(CrmFieldChange("Assignee", newValue = assigneeLabel))
+                            }
+                        },
+                        confirmButtonLabel = "Confirm Save",
+                        onConfirm = {
+                            viewModel.createCrmTask(
+                                leadId = targetLeadId,
+                                title = trimmedTitle,
+                                taskType = taskType,
+                                dueAtIso = dueIso,
+                                assigneeId = resolvedAssignee,
+                                onDone = onTaskCreated
+                            )
+                        }
+                    )
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                enabled = title.isNotBlank() && selectedLeadId != null,
+                enabled = selectedLeadId != null,
                 shape = CallogShapes.interactive
             ) {
                 Text("Save Task", fontWeight = FontWeight.Bold)
             }
         }
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDateMillis)
@@ -549,6 +738,7 @@ fun TaskDetailsScreen(
     val numericId = taskId.toLongOrNull()
     val item = remember(allTasks, numericId) { allTasks.find { it.task.id == numericId } }
     var outcomeInput by remember(item?.task?.id) { mutableStateOf(item?.task?.outcome ?: "") }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
     Scaffold(
         topBar = {
@@ -612,17 +802,26 @@ fun TaskDetailsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = task.title.ifBlank { task.taskType.replaceFirstChar { it.uppercase() } },
+                            text = task.displayTaskType(),
                             style = CallogTypography.heroTitle,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        val secondaryTitle = task.secondaryTitle()
+                        if (!secondaryTitle.isNullOrBlank()) {
+                            Text(
+                                text = secondaryTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Type", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            PriorityPill(priority = task.taskType.uppercase())
+                            Text("Task Type", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TaskTypeBadge(taskType = task.taskType)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -665,12 +864,39 @@ fun TaskDetailsScreen(
 
                 Button(
                     onClick = {
-                        viewModel.toggleCrmTask(
-                            taskId = task.id,
-                            completed = !task.isCompleted,
-                            outcome = outcomeInput.trim()
+                        val nextCompleted = !task.isCompleted
+                        val trimmedOutcome = outcomeInput.trim()
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = if (nextCompleted) "Confirm Complete Task" else "Confirm Reopen Task",
+                            description = "Review task status and outcome before updating CRM.",
+                            changes = buildList {
+                                add(
+                                    CrmFieldChange(
+                                        label = "Status",
+                                        oldValue = if (task.isCompleted) "Completed" else "Pending",
+                                        newValue = if (nextCompleted) "Completed" else "Pending"
+                                    )
+                                )
+                                if (trimmedOutcome != task.outcome.trim()) {
+                                    add(
+                                        CrmFieldChange(
+                                            label = "Outcome",
+                                            oldValue = task.outcome.ifBlank { "None" },
+                                            newValue = trimmedOutcome.ifBlank { "None" }
+                                        )
+                                    )
+                                }
+                            },
+                            confirmButtonLabel = "Confirm Update",
+                            onConfirm = {
+                                viewModel.toggleCrmTask(
+                                    taskId = task.id,
+                                    completed = nextCompleted,
+                                    outcome = trimmedOutcome
+                                )
+                                onBackClick()
+                            }
                         )
-                        onBackClick()
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -693,4 +919,9 @@ fun TaskDetailsScreen(
             }
         }
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 }

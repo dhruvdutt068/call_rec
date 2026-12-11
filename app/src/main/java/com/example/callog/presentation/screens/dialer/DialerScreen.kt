@@ -4,30 +4,24 @@ import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.PhoneMissed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -44,32 +38,42 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.callog.core.telecom.T9MatchResult
 import com.example.callog.domain.model.CallLogEntry
 import com.example.callog.domain.model.LeadStatus
-import com.example.callog.presentation.components.CallCard
-import com.example.callog.presentation.components.CallogAppBarWithSearch
-import com.example.callog.presentation.components.ContactAvatar
-import com.example.callog.presentation.components.ExpressiveEmptyState
+import com.example.callog.presentation.audio.DockedRecordingMiniPlayer
+import com.example.callog.presentation.audio.rememberRecordingPlaybackController
+import com.example.callog.presentation.components.*
 import com.example.callog.presentation.components.pullrefresh.ElasticPullRefreshLayout
 import com.example.callog.presentation.theme.*
 import com.example.callog.sim.SimInfo
 
 /**
- * Modern unified Dialer Screen.
- *
- * Recent call history serves as the primary workspace by default.
- * The dialpad is available on-demand via an animated Floating Action Button (FAB).
+ * AllSet UI System 2.0 Unified Calls & Dialer Screen.
+ * - Uses shared [CallHistoryList] and shared Media3 [RecordingPlaybackController].
+ * - Single contextual Dialpad FAB in Recents mode; hides FAB in Dialpad mode so
+ *   Dual-SIM call buttons never collide with a floating button.
+ * - Inset-safe [AllSetTopBar] in Dialpad mode with tabular numerals for typed phone numbers.
  */
 @Composable
 fun DialerScreen(
     onCallClick: ((Long) -> Unit)? = null,
     onNavigateToContact: ((String) -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
+    openDialpadRequested: Boolean = false,
+    onConsumeDialpadRequest: () -> Unit = {},
     viewModel: DialerViewModel = hiltViewModel(),
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val callLogsListState = rememberLazyListState()
+    val playbackController = rememberRecordingPlaybackController()
+    val playbackState by playbackController.state.collectAsState()
 
-    // Intercept Back button when dialpad is open
+    LaunchedEffect(openDialpadRequested) {
+        if (openDialpadRequested) {
+            viewModel.onAction(DialerUiAction.OpenDialpad)
+            onConsumeDialpadRequest()
+        }
+    }
+
     BackHandler(enabled = uiState.mode == DialerMode.Dialpad) {
         viewModel.onAction(DialerUiAction.CloseDialpad)
     }
@@ -81,25 +85,49 @@ fun DialerScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = Slate950,
+        containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        floatingActionButton = {
-            DialerFab(
-                isDialpadOpen = uiState.mode == DialerMode.Dialpad,
-                onToggle = { viewModel.onAction(DialerUiAction.ToggleDialpad) }
-            )
+        bottomBar = {
+            if (uiState.mode == DialerMode.CallLogs) {
+                DockedRecordingMiniPlayer(
+                    state = playbackState,
+                    onTogglePlayPause = {
+                        playbackState.activePath?.let {
+                            playbackController.playOrToggle(it, playbackState.activeTitle)
+                        }
+                    },
+                    onSeekTo = playbackController::seekTo,
+                    onCycleSpeed = playbackController::cyclePlaybackSpeed,
+                    onClose = playbackController::stop
+                )
+            }
         },
-        floatingActionButtonPosition = FabPosition.End
+        floatingActionButton = {
+            if (uiState.mode == DialerMode.CallLogs) {
+                FloatingActionButton(
+                    onClick = { viewModel.onAction(DialerUiAction.OpenDialpad) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CallogShapes.card
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Dialpad,
+                        contentDescription = "Open Dialpad",
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
     ) { innerPadding ->
         AnimatedContent(
             targetState = uiState.mode,
             transitionSpec = {
                 if (targetState == DialerMode.Dialpad) {
-                    (slideInVertically(animationSpec = tween(280)) { it / 4 } + fadeIn(animationSpec = tween(250)))
-                        .togetherWith(slideOutVertically(animationSpec = tween(200)) { -it / 6 } + fadeOut(animationSpec = tween(180)))
+                    (slideInVertically(animationSpec = tween(240)) { it / 5 } + fadeIn(animationSpec = tween(220)))
+                        .togetherWith(fadeOut(animationSpec = tween(160)))
                 } else {
-                    (slideInVertically(animationSpec = tween(280)) { -it / 6 } + fadeIn(animationSpec = tween(250)))
-                        .togetherWith(slideOutVertically(animationSpec = tween(220)) { it / 4 } + fadeOut(animationSpec = tween(180)))
+                    fadeIn(animationSpec = tween(220))
+                        .togetherWith(slideOutVertically(animationSpec = tween(200)) { it / 5 } + fadeOut(animationSpec = tween(160)))
                 }
             },
             label = "DialerModeTransition",
@@ -114,71 +142,28 @@ fun DialerScreen(
                         listState = callLogsListState,
                         onAction = viewModel::onAction,
                         onCallClick = onCallClick,
-                        onMenuClick = onMenuClick
+                        onMenuClick = onMenuClick,
+                        playingRecordingPath = playbackState.activePath,
+                        isAudioPlaying = playbackState.isPlaying,
+                        onPlayPauseRecording = { entry ->
+                            entry.recordingPath?.let { path ->
+                                playbackController.playOrToggle(path, entry.displayName)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
                 DialerMode.Dialpad -> {
                     DialpadModeView(
                         uiState = uiState,
                         onAction = viewModel::onAction,
-                        onMenuClick = onMenuClick,
                         onNavigateToContact = onNavigateToContact
                     )
                 }
             }
         }
-
     }
 }
-
-// ==========================================
-// 1. ANIMATED FAB
-// ==========================================
-
-@Composable
-private fun DialerFab(
-    isDialpadOpen: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    FloatingActionButton(
-        onClick = onToggle,
-        containerColor = if (isDialpadOpen) Slate800 else Teal500,
-        contentColor = if (isDialpadOpen) Slate300 else Color.White,
-        shape = CircleShape,
-        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
-        modifier = modifier
-            .padding(bottom = 6.dp, end = 4.dp)
-            .size(56.dp)
-    ) {
-        AnimatedContent(
-            targetState = isDialpadOpen,
-            transitionSpec = {
-                (fadeIn(animationSpec = tween(180)) + scaleIn(initialScale = 0.8f))
-                    .togetherWith(fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.8f))
-            },
-            label = "FabIconMorph"
-        ) { isOpen ->
-            if (isOpen) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close Dialpad",
-                    modifier = Modifier.size(26.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.Dialpad,
-                    contentDescription = "Open Dialpad",
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        }
-    }
-}
-
-// ==========================================
-// 2. CALL LOGS MODE VIEW
-// ==========================================
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -187,67 +172,52 @@ private fun CallLogsModeView(
     listState: LazyListState,
     onAction: (DialerUiAction) -> Unit,
     onCallClick: ((Long) -> Unit)?,
-    onMenuClick: (() -> Unit)?
+    onMenuClick: (() -> Unit)?,
+    playingRecordingPath: String? = null,
+    isAudioPlaying: Boolean = false,
+    onPlayPauseRecording: ((CallLogEntry) -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
-    var showSortMenu by remember { mutableStateOf(false) }
-
-    val filterOptions = listOf(
-        "ALL" to "All",
-        "INCOMING" to "Incoming",
-        "OUTGOING" to "Outgoing",
-        "MISSED" to "Missed",
-        "REJECTED" to "Rejected",
-        "RECORDED" to "Recorded"
-    )
-
-    val sortOptions = listOf(
-        "NEWEST" to "Newest First",
-        "OLDEST" to "Oldest First",
-        "LONGEST" to "Longest Duration",
-        "SHORTEST" to "Shortest Duration"
-    )
-
     ElasticPullRefreshLayout(
         isRefreshing = uiState.isSyncing,
         onRefresh = { onAction(DialerUiAction.SyncLogs) },
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         topBar = {
             CallogAppBarWithSearch(
                 query = uiState.searchQuery,
                 onQueryChange = { onAction(DialerUiAction.SetSearchQuery(it)) },
-                placeholder = "Search name, number, notes...",
+                placeholder = "Search calls, names, numbers...",
                 navigationIcon = {
                     if (onMenuClick != null) {
                         IconButton(
                             onClick = onMenuClick,
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            modifier = Modifier.size(AllSetSpacing.minTouchTarget)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Menu,
                                 contentDescription = "Open Navigation Menu",
-                                tint = Slate300
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 },
                 actions = {
-                    // Sync Button
                     IconButton(
                         onClick = { onAction(DialerUiAction.SyncLogs) },
                         enabled = !uiState.isSyncing,
-                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        modifier = Modifier.size(AllSetSpacing.minTouchTarget)
                     ) {
                         if (uiState.isSyncing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = Teal400
+                                color = MaterialTheme.colorScheme.primary
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Sync Logs",
-                                tint = Teal400
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -255,379 +225,191 @@ private fun CallLogsModeView(
             )
         }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Filter chips and Sort button row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(end = 4.dp)
-                ) {
-                    items(filterOptions) { (key, label) ->
-                        val isSelected = (uiState.activeFilter ?: "ALL") == key
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { onAction(DialerUiAction.SetFilter(key)) },
-                            label = {
-                                Text(
-                                    text = label,
-                                    style = CallogTypography.statusLabel,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            },
-                            shape = CallogShapes.pill,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                                enabled = true,
-                                selected = isSelected
-                            )
-                        )
-                    }
-                }
-
-                // Sort Selector Trigger
-                Box {
-                    Surface(
-                        shape = CallogShapes.pill,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .clip(CallogShapes.pill)
-                            .clickable { showSortMenu = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FilterList,
-                                contentDescription = "Sort order",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = sortOptions.firstOrNull { it.first == uiState.activeSort }?.second?.split(" ")?.first() ?: "Sort",
-                                style = CallogTypography.statusLabel,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
-                        shape = CallogShapes.dialog,
-                        modifier = Modifier.background(Slate900)
-                    ) {
-                        sortOptions.forEach { (key, label) ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = label,
-                                        color = if (uiState.activeSort == key) Teal300 else Slate300,
-                                        fontWeight = if (uiState.activeSort == key) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    onAction(DialerUiAction.SetSort(key))
-                                    showSortMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Logs list with preserved scroll state
-            if (uiState.callLogs.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ExpressiveEmptyState(
-                        title = "No recent calls",
-                        description = "Your recent calls and call logs will appear here. Tap the dialpad button below to make a call.",
-                        icon = Icons.Outlined.PhoneMissed,
-                        actionLabel = if (!uiState.isSyncing) "Sync Logs" else null,
-                        onActionClick = { onAction(DialerUiAction.SyncLogs) }
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 80.dp) // Room for FAB
-                ) {
-                    items(
-                        items = uiState.callLogs,
-                        key = { it.id }
-                    ) { call ->
-                        CallCard(
-                            call = call,
-                            onClick = { onCallClick?.invoke(call.id) },
-                            onFavoriteToggle = { onAction(DialerUiAction.ToggleFavorite(call.id)) },
-                            onCallClick = { onAction(DialerUiAction.DirectCall(call.number)) }
-                        )
-                    }
-                }
-            }
-        }
+        CallHistoryList(
+            callLogs = uiState.callLogs,
+            activeFilter = uiState.activeFilter,
+            activeSort = uiState.activeSort,
+            isSyncing = uiState.isSyncing,
+            onFilterSelect = { onAction(DialerUiAction.SetFilter(it)) },
+            onSortSelect = { onAction(DialerUiAction.SetSort(it)) },
+            onCallItemClick = { id -> onCallClick?.invoke(id) },
+            onFavoriteToggle = { id -> onAction(DialerUiAction.ToggleFavorite(id)) },
+            onQuickCallClick = { entry -> onAction(DialerUiAction.DirectCall(entry.number)) },
+            playingRecordingPath = playingRecordingPath,
+            isAudioPlaying = isAudioPlaying,
+            onPlayPauseRecording = onPlayPauseRecording,
+            onSyncLogs = { onAction(DialerUiAction.SyncLogs) },
+            listState = listState
+        )
     }
 }
-
-// ==========================================
-// 3. DIALPAD MODE VIEW
-// ==========================================
 
 @Composable
 private fun DialpadModeView(
     uiState: DialerUiState,
     onAction: (DialerUiAction) -> Unit,
-    onMenuClick: (() -> Unit)?,
     onNavigateToContact: ((String) -> Unit)?
 ) {
+    val colors = AllSetTheme.colors
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Slate950)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+            .background(MaterialTheme.colorScheme.background),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Header Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (onMenuClick != null) {
-                    IconButton(onClick = onMenuClick) {
-                        Icon(
-                            imageVector = Icons.Default.Menu,
-                            contentDescription = "Menu",
-                            tint = Slate300
-                        )
-                    }
-                }
-                Text(
-                    text = "Dialer",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate50
+        AllSetTopBar(
+            title = "Dialpad",
+            onBackClick = { onAction(DialerUiAction.CloseDialpad) },
+            actions = {
+                AllSetStatusPill(
+                    label = if (uiState.isDefaultDialer) "Default Phone" else "System Dialer",
+                    colors = if (uiState.isDefaultDialer) colors.syncSuccess else colors.leadWarm,
+                    icon = if (uiState.isDefaultDialer) Icons.Default.CheckCircle else Icons.Default.PhoneCallback,
+                    modifier = Modifier.padding(end = AllSetSpacing.sm)
                 )
             }
+        )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (uiState.isDefaultDialer) Green500.copy(alpha = 0.15f) else Amber500.copy(alpha = 0.15f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (uiState.isDefaultDialer) Green500.copy(alpha = 0.4f) else Amber500.copy(alpha = 0.4f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isDefaultDialer) Icons.Default.CheckCircle else Icons.Default.PhoneCallback,
-                            contentDescription = null,
-                            tint = if (uiState.isDefaultDialer) Green500 else Amber500,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (uiState.isDefaultDialer) "Default Phone" else "System Dialer",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (uiState.isDefaultDialer) Green500 else Amber500
-                        )
-                    }
-                }
-            }
-        }
-
-        // Top Section: T9 Search Results / Clipboard Suggestions
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
+                .weight(1f)
+                .padding(horizontal = AllSetSpacing.lg, vertical = AllSetSpacing.sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Clipboard Suggestion Chip
-            AnimatedVisibility(
-                visible = !uiState.clipboardSuggestion.isNullOrBlank() && uiState.inputNumber.isBlank(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+            // T9 Results & Clipboard Suggestion
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
             ) {
-                Surface(
-                    onClick = { onAction(DialerUiAction.PasteClipboard) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = Teal500.copy(alpha = 0.15f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Teal500.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp)
+                AnimatedVisibility(
+                    visible = !uiState.clipboardSuggestion.isNullOrBlank() && uiState.inputNumber.isBlank(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        onClick = { onAction(DialerUiAction.PasteClipboard) },
+                        shape = CallogShapes.interactive,
+                        color = colors.callOutgoing.container,
+                        border = BorderStroke(1.dp, colors.callOutgoing.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.ContentPaste,
-                            contentDescription = "Paste",
-                            tint = Teal300,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Paste: ${uiState.clipboardSuggestion ?: ""}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Teal300,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentPaste,
+                                contentDescription = "Paste",
+                                tint = colors.callOutgoing.content,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Paste: ${uiState.clipboardSuggestion.orEmpty()}",
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = colors.callOutgoing.content,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
-            }
 
-            // T9 Matching Contacts List
-            AnimatedVisibility(
-                visible = uiState.t9Results.isNotEmpty(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 140.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                AnimatedVisibility(
+                    visible = uiState.t9Results.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
                 ) {
-                    items(uiState.t9Results, key = { it.phoneNumber + (it.personId ?: "") }) { match ->
-                        T9ContactItem(
-                            match = match,
-                            onItemClick = {
-                                onAction(DialerUiAction.SetInputNumber(match.phoneNumber))
-                            },
-                            onCallClick = { sim ->
-                                onAction(DialerUiAction.PlaceCall(match.phoneNumber, sim))
-                            },
-                            activeSims = uiState.activeSims
-                        )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 148.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(uiState.t9Results, key = { it.phoneNumber + (it.personId ?: "") }) { match ->
+                            T9ContactItem(
+                                match = match,
+                                onItemClick = { onAction(DialerUiAction.SetInputNumber(match.phoneNumber)) },
+                                onCallClick = { sim -> onAction(DialerUiAction.PlaceCall(match.phoneNumber, sim)) },
+                                activeSims = uiState.activeSims
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // Middle Section: Number Display & Controls
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+            // Tabular Phone Number Display
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 8.dp),
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = uiState.inputNumber.ifEmpty { "Enter phone number" },
-                    style = if (uiState.inputNumber.length > 14) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (uiState.inputNumber.isNotEmpty()) Slate50 else Slate500,
+                    style = if (uiState.inputNumber.length > 14) {
+                        MaterialTheme.typography.titleLarge.tabular()
+                    } else {
+                        CallogTypography.phoneNumber
+                    },
+                    color = if (uiState.inputNumber.isNotEmpty()) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
 
                 if (uiState.inputNumber.isNotEmpty()) {
                     IconButton(
-                        onClick = { onAction(DialerUiAction.Backspace) }
+                        onClick = { onAction(DialerUiAction.Backspace) },
+                        modifier = Modifier.size(AllSetSpacing.minTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Backspace,
                             contentDescription = "Backspace",
-                            tint = Slate400,
-                            modifier = Modifier.size(26.dp)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
             }
-        }
 
-        // Keypad Grid
-        DialpadGrid(
-            onDigitClick = { digit -> onAction(DialerUiAction.InputDigit(digit)) },
-            onDigitLongClick = { digit ->
-                if (digit == '0') {
-                    onAction(DialerUiAction.LongPressZero)
-                } else if (digit in '1'..'9') {
-                    onAction(DialerUiAction.SpeedDial(digit.digitToInt()))
+            // Tactile Keypad Grid
+            DialpadGrid(
+                onDigitClick = { digit -> onAction(DialerUiAction.InputDigit(digit)) },
+                onDigitLongClick = { digit ->
+                    if (digit == '0') {
+                        onAction(DialerUiAction.LongPressZero)
+                    } else if (digit in '1'..'9') {
+                        onAction(DialerUiAction.SpeedDial(digit.digitToInt()))
+                    }
                 }
-            }
-        )
+            )
 
-        Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-        // Bottom Section: Dual-SIM / Single-SIM Call Buttons
-        DualSimCallButtons(
-            inputNumber = uiState.inputNumber,
-            activeSims = uiState.activeSims,
-            onCallClick = { sim ->
-                onAction(DialerUiAction.PlaceCall(uiState.inputNumber, sim))
-            }
-        )
+            DualSimCallButtons(
+                inputNumber = uiState.inputNumber,
+                activeSims = uiState.activeSims,
+                onCallClick = { sim -> onAction(DialerUiAction.PlaceCall(uiState.inputNumber, sim)) }
+            )
+        }
     }
 }
-
-// ==========================================
-// 4. HELPER COMPONENTS
-// ==========================================
 
 @Composable
 private fun T9ContactItem(
@@ -636,102 +418,90 @@ private fun T9ContactItem(
     onCallClick: (SimInfo?) -> Unit,
     activeSims: List<SimInfo>
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Slate900.copy(alpha = 0.9f))
-            .border(1.dp, Slate800, RoundedCornerShape(12.dp))
-            .clickable(onClick = onItemClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    val colors = AllSetTheme.colors
+    AllSetCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onItemClick,
+        shape = CallogShapes.interactive,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        ContactAvatar(
-            name = match.displayName,
-            initials = match.displayName.take(2).uppercase(),
-            photoUri = null,
-            modifier = Modifier.size(36.dp)
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            ContactAvatar(
+                name = match.displayName,
+                initials = match.displayName.take(2).uppercase(),
+                photoUri = null,
+                modifier = Modifier.size(36.dp)
+            )
 
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val annotatedName = buildAnnotatedString {
-                    val name = match.displayName
-                    val range = match.matchedNameRange
-                    if (range != null && range.first in name.indices && range.last < name.length) {
-                        append(name.substring(0, range.first))
-                        withStyle(SpanStyle(color = Teal300, fontWeight = FontWeight.Bold)) {
-                            append(name.substring(range.first, range.last + 1))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val annotatedName = buildAnnotatedString {
+                        val name = match.displayName
+                        val range = match.matchedNameRange
+                        if (range != null && range.first in name.indices && range.last < name.length) {
+                            append(name.substring(0, range.first))
+                            withStyle(SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold)) {
+                                append(name.substring(range.first, range.last + 1))
+                            }
+                            append(name.substring(range.last + 1))
+                        } else {
+                            append(name)
                         }
-                        append(name.substring(range.last + 1))
-                    } else {
-                        append(name)
                     }
-                }
 
-                Text(
-                    text = annotatedName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Slate50,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+                    Text(
+                        text = annotatedName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
 
-                if (match.crmStatus != LeadStatus.UNKNOWN) {
-                    val statusColor = when (match.crmStatus) {
-                        LeadStatus.HOT -> Red500
-                        LeadStatus.WARM -> Amber500
-                        LeadStatus.COLD -> AllSetBlue
-                        else -> Slate400
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = statusColor.copy(alpha = 0.2f)
-                    ) {
-                        Text(
-                            text = match.crmStatus.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = statusColor,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    if (match.crmStatus != LeadStatus.UNKNOWN) {
+                        AllSetStatusPill(
+                            label = match.crmStatus.name,
+                            colors = colors.leadStatusPair(match.crmStatus.name)
                         )
                     }
                 }
+
+                val subText = buildString {
+                    match.companyName?.takeIf { it.isNotBlank() }?.let { append("$it • ") }
+                    append(match.phoneNumber)
+                }
+                Text(
+                    text = subText,
+                    style = CallogTypography.denseData,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            val subText = buildString {
-                match.companyName?.takeIf { it.isNotBlank() }?.let { append("$it • ") }
-                append(match.phoneNumber)
+            FilledTonalIconButton(
+                onClick = { onCallClick(activeSims.firstOrNull()) },
+                modifier = Modifier.size(44.dp),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = colors.callIncoming.container,
+                    contentColor = colors.callIncoming.content
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Call,
+                    contentDescription = "Call ${match.displayName}",
+                    modifier = Modifier.size(18.dp)
+                )
             }
-            Text(
-                text = subText,
-                style = MaterialTheme.typography.bodySmall,
-                color = Slate400,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        IconButton(
-            onClick = { onCallClick(activeSims.firstOrNull()) },
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Green500.copy(alpha = 0.15f))
-        ) {
-            Icon(
-                imageVector = Icons.Default.Call,
-                contentDescription = "Call",
-                tint = Green500,
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }
@@ -750,7 +520,7 @@ private fun DialpadGrid(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         keypadLayout.forEach { row ->
@@ -779,38 +549,37 @@ private fun DialpadButton(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    Box(
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .size(68.dp)
             .clip(CircleShape)
-            .background(Slate900)
-            .border(1.dp, Slate800, CircleShape)
             .semantics { role = Role.Button }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
-            ),
-        contentAlignment = Alignment.Center
+            )
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize()
         ) {
             Text(
                 text = digit.toString(),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmall.tabular(),
                 fontWeight = FontWeight.Bold,
-                color = Slate50,
-                fontSize = 24.sp
+                color = MaterialTheme.colorScheme.onSurface
             )
             if (letters.isNotEmpty()) {
                 Text(
                     text = letters,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Slate400,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.2.sp
+                    letterSpacing = 1.sp
                 )
             }
         }
@@ -824,9 +593,9 @@ private fun DualSimCallButtons(
     onCallClick: (SimInfo?) -> Unit
 ) {
     val isEnabled = inputNumber.isNotBlank()
+    val colors = AllSetTheme.colors
 
     if (activeSims.size >= 2) {
-        // Dual SIM Layout
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -839,10 +608,10 @@ private fun DualSimCallButtons(
             Button(
                 onClick = { onCallClick(sim1) },
                 enabled = isEnabled,
-                shape = RoundedCornerShape(16.dp),
+                shape = CallogShapes.card,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Green500,
-                    disabledContainerColor = Slate800
+                    containerColor = colors.success,
+                    contentColor = colors.onSuccess
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -855,21 +624,17 @@ private fun DualSimCallButtons(
                     Icon(
                         imageVector = Icons.Default.Call,
                         contentDescription = "Call SIM 1",
-                        tint = if (isEnabled) Color.White else Slate400,
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
                         Text(
                             text = "SIM 1",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isEnabled) Color.White else Slate400
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = sim1.carrierName.take(8),
+                            text = sim1.carrierName.take(10),
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = if (isEnabled) Slate300 else Slate400,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -880,10 +645,10 @@ private fun DualSimCallButtons(
             Button(
                 onClick = { onCallClick(sim2) },
                 enabled = isEnabled,
-                shape = RoundedCornerShape(16.dp),
+                shape = CallogShapes.card,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Teal500,
-                    disabledContainerColor = Slate800
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -896,21 +661,17 @@ private fun DualSimCallButtons(
                     Icon(
                         imageVector = Icons.Default.Call,
                         contentDescription = "Call SIM 2",
-                        tint = if (isEnabled) Color.White else Slate400,
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
                         Text(
                             text = "SIM 2",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isEnabled) Color.White else Slate400
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = sim2.carrierName.take(8),
+                            text = sim2.carrierName.take(10),
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = if (isEnabled) Slate300 else Slate400,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -919,7 +680,6 @@ private fun DualSimCallButtons(
             }
         }
     } else {
-        // Single SIM Layout
         val singleSim = activeSims.firstOrNull()
         val carrierLabel = singleSim?.let { " (${it.carrierName})" } ?: ""
 
@@ -932,13 +692,13 @@ private fun DualSimCallButtons(
             Button(
                 onClick = { onCallClick(singleSim) },
                 enabled = isEnabled,
-                shape = RoundedCornerShape(18.dp),
+                shape = CallogShapes.container,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Green500,
-                    disabledContainerColor = Slate800
+                    containerColor = colors.success,
+                    contentColor = colors.onSuccess
                 ),
                 modifier = Modifier
-                    .fillMaxWidth(0.75f)
+                    .fillMaxWidth(0.78f)
                     .height(54.dp)
             ) {
                 Row(
@@ -948,14 +708,12 @@ private fun DualSimCallButtons(
                     Icon(
                         imageVector = Icons.Default.Call,
                         contentDescription = "Call",
-                        tint = if (isEnabled) Color.White else Slate400,
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = "Call$carrierLabel",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isEnabled) Color.White else Slate400
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -963,12 +721,8 @@ private fun DualSimCallButtons(
     }
 }
 
-// ==========================================
-// PREVIEWS
-// ==========================================
-
-@Preview(name = "Dialer Screen - Call Logs Mode", showBackground = true)
-@Preview(name = "Dialer Screen - Call Logs Dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Preview(name = "Dialer Recents Light", showBackground = true, widthDp = 360)
+@Preview(name = "Dialer Recents Dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true, widthDp = 360)
 @Composable
 fun DialerScreenCallLogsPreview() {
     CallogTheme {
@@ -999,7 +753,8 @@ fun DialerScreenCallLogsPreview() {
     }
 }
 
-@Preview(name = "Dialer Screen - Keypad Mode", showBackground = true)
+@Preview(name = "Dialer Keypad Light", showBackground = true, widthDp = 360)
+@Preview(name = "Dialer Keypad Dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true, widthDp = 360)
 @Composable
 fun DialerScreenKeypadPreview() {
     CallogTheme {
@@ -1008,12 +763,12 @@ fun DialerScreenKeypadPreview() {
                 mode = DialerMode.Dialpad,
                 inputNumber = "987654",
                 activeSims = listOf(
-                    SimInfo(1, 0, "Jio 5G", "SIM 1", "+91 98765 43210", true)
+                    SimInfo(1, 0, "Jio 5G", "SIM 1", "+91 98765 43210", true),
+                    SimInfo(2, 1, "Airtel", "SIM 2", "+91 98765 11111", false)
                 ),
                 isDefaultDialer = true
             ),
             onAction = {},
-            onMenuClick = {},
             onNavigateToContact = {}
         )
     }

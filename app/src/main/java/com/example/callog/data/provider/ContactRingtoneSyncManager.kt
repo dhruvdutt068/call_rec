@@ -31,8 +31,18 @@ import javax.inject.Singleton
 class ContactRingtoneSyncManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val mediaStoreRingtoneExporter: MediaStoreRingtoneExporter,
-    private val leadStatusDao: LeadStatusDao
+    private val leadStatusDao: LeadStatusDao,
+    private val manualOverrideStore: ManualRingtoneOverrideStore
 ) {
+    constructor(
+        context: Context,
+        mediaStoreRingtoneExporter: MediaStoreRingtoneExporter,
+        leadStatusDao: LeadStatusDao
+    ) : this(context, mediaStoreRingtoneExporter, leadStatusDao, ManualRingtoneOverrideStore(context))
+
+    internal fun shouldPreserveManualOverride(contactId: String?, phoneNumber: String?): Boolean {
+        return manualOverrideStore.isManuallyOverridden(contactId, phoneNumber)
+    }
     companion object {
         private const val TAG = "ContactRingtoneSyncManager"
         const val ACCOUNT_TYPE = "com.example.callog"
@@ -120,8 +130,13 @@ class ContactRingtoneSyncManager @Inject constructor(
 
                 val existingContact = getExistingContact(phoneStr)
                 if (existingContact != null) {
-                    // Update existing contact's ringtone if null or outdated (Defect D2)
-                    if (existingContact.currentRingtone != ringtoneUri.toString()) {
+                    if (shouldPreserveManualOverride(existingContact.contactId.toString(), phoneStr)) {
+                        DeveloperLogger.info(
+                            "CONTACT_RINGTONE_MANUAL_OVERRIDE_PRESERVED",
+                            "Skipping auto-sync ringtone overwrite for manually configured contact ${existingContact.contactId}."
+                        )
+                    } else if (existingContact.currentRingtone != ringtoneUri.toString()) {
+                        // Update existing contact's ringtone if null or outdated (Defect D2)
                         updateContactRingtone(existingContact.contactId, ringtoneUri)
                         updatedCount++
                     }
@@ -157,7 +172,12 @@ class ContactRingtoneSyncManager @Inject constructor(
         try {
             val existingContact = getExistingContact(phoneStr)
             if (existingContact != null) {
-                if (existingContact.currentRingtone != ringtoneUri.toString()) {
+                if (shouldPreserveManualOverride(existingContact.contactId.toString(), phoneStr)) {
+                    DeveloperLogger.info(
+                        "CONTACT_RINGTONE_MANUAL_OVERRIDE_PRESERVED",
+                        "Preserving manual custom ringtone for contact ${existingContact.contactId} during incoming lead sync."
+                    )
+                } else if (existingContact.currentRingtone != ringtoneUri.toString()) {
                     updateContactRingtone(existingContact.contactId, ringtoneUri)
                 }
             } else {

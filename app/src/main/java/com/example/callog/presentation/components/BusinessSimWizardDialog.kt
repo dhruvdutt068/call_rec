@@ -68,12 +68,12 @@ fun BusinessSimWizardContent(
     var selectedSim by remember { mutableStateOf<SimInfo?>(activeSims.firstOrNull()) }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = Slate900.copy(alpha = 0.95f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
         shape = RoundedCornerShape(24.dp),
         modifier = modifier
             .fillMaxWidth(0.92f)
             .wrapContentHeight()
-            .border(1.dp, Teal500.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
             .padding(2.dp)
     ) {
         Column(
@@ -89,13 +89,13 @@ fun BusinessSimWizardContent(
                 modifier = Modifier
                     .size(60.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Teal500.copy(alpha = 0.15f)),
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.SimCard,
                     contentDescription = null,
-                    tint = Teal300,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(32.dp)
                 )
             }
@@ -104,7 +104,7 @@ fun BusinessSimWizardContent(
                 text = if (isSuspendedDueToChange) "Business SIM Changed" else "Configure Business SIM",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = Slate50,
+                color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
 
@@ -115,7 +115,7 @@ fun BusinessSimWizardContent(
                     "Select the SIM card used for business calls. Only calls associated with this SIM will be synchronized to Room, Firebase, and Supabase."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = Slate400,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
@@ -125,13 +125,13 @@ fun BusinessSimWizardContent(
             // SIM Options list
             if (activeSims.isEmpty()) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Red500.copy(alpha = 0.1f)),
+                    colors = CardDefaults.cardColors(containerColor = AllSetTheme.colors.danger.copy(alpha = 0.1f)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "No active SIM card detected. Call log filtering is suspended.",
-                        color = Red500,
+                        color = AllSetTheme.colors.danger,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(16.dp),
                         textAlign = TextAlign.Center
@@ -142,7 +142,7 @@ fun BusinessSimWizardContent(
                     val isSelected = selectedSim?.subscriptionId == sim.subscriptionId
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isSelected) Teal500.copy(alpha = 0.15f) else Slate800
+                            containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceContainerHigh
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -152,7 +152,7 @@ fun BusinessSimWizardContent(
                             }
                             .border(
                                 1.dp,
-                                if (isSelected) Teal300 else Color.Transparent,
+                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 RoundedCornerShape(16.dp)
                             )
                     ) {
@@ -172,15 +172,15 @@ fun BusinessSimWizardContent(
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(
-                                            if (isSelected) Teal500.copy(alpha = 0.25f)
-                                            else Slate700.copy(alpha = 0.4f)
+                                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Phone,
                                         contentDescription = null,
-                                        tint = if (isSelected) Teal300 else Slate400,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -188,13 +188,13 @@ fun BusinessSimWizardContent(
                                 Column {
                                     Text(
                                         text = sim.carrierName,
-                                        color = Slate50,
+                                        color = MaterialTheme.colorScheme.onBackground,
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.bodyLarge
                                     )
                                     Text(
                                         text = "SIM ${sim.slotIndex + 1} • ${sim.phoneNumber}",
-                                        color = Slate400,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -205,8 +205,8 @@ fun BusinessSimWizardContent(
                                     selectedSim = sim
                                 },
                                 colors = RadioButtonDefaults.colors(
-                                    selectedColor = Teal300,
-                                    unselectedColor = Slate400
+                                    selectedColor = MaterialTheme.colorScheme.primary,
+                                    unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             )
                         }
@@ -229,9 +229,9 @@ fun BusinessSimWizardContent(
                             .weight(1f)
                             .height(50.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Slate400
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
-                        border = borderStroke(1.dp, Slate700)
+                        border = borderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Text("Cancel")
                     }
@@ -247,15 +247,15 @@ fun BusinessSimWizardContent(
                         .weight(1f)
                         .height(50.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Teal500,
-                        disabledContainerColor = Slate800,
-                        disabledContentColor = Slate400
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 ) {
                     Text(
                         text = "Save",
                         fontWeight = FontWeight.Bold,
-                        color = if (selectedSim != null) Slate50 else Slate400
+                        color = if (selectedSim != null) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

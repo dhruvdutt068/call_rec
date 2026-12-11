@@ -23,11 +23,17 @@ interface LeadTaskDao {
     @Query("SELECT * FROM lead_tasks ORDER BY dueAt ASC")
     fun getAllTasksFlow(): Flow<List<LeadTaskEntity>>
 
+    @Query("SELECT * FROM lead_tasks WHERE fkAssignee = :assigneeId ORDER BY dueAt ASC")
+    fun getTasksForAssigneeFlow(assigneeId: String): Flow<List<LeadTaskEntity>>
+
     @Query("SELECT * FROM lead_tasks ORDER BY dueAt ASC")
     suspend fun getAllTasks(): List<LeadTaskEntity>
 
     @Query("SELECT * FROM lead_tasks WHERE leadId = :leadId ORDER BY dueAt ASC")
     fun getTasksForLeadFlow(leadId: Long): Flow<List<LeadTaskEntity>>
+
+    @Query("SELECT * FROM lead_tasks WHERE leadId = :leadId AND fkAssignee = :assigneeId ORDER BY dueAt ASC")
+    fun getTasksForLeadAndAssigneeFlow(leadId: Long, assigneeId: String): Flow<List<LeadTaskEntity>>
 
     @Query("SELECT * FROM lead_tasks WHERE leadId = :leadId ORDER BY dueAt ASC")
     suspend fun getTasksForLead(leadId: Long): List<LeadTaskEntity>
@@ -71,6 +77,9 @@ interface LeadTaskDao {
 
     @Query("DELETE FROM lead_tasks WHERE id = :id")
     suspend fun deleteTask(id: Long)
+
+    @Query("DELETE FROM lead_tasks WHERE syncStatus = 'SYNCED' AND (fkAssignee IS NULL OR fkAssignee != :assigneeId)")
+    suspend fun deleteSyncedTasksNotAssignedTo(assigneeId: String)
 
     @Query("DELETE FROM lead_tasks")
     suspend fun clearAll()

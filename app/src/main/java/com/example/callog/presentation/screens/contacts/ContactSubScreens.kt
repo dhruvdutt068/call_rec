@@ -19,8 +19,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.callog.presentation.components.CrmFieldChange
+import com.example.callog.presentation.components.CrmUpdateConfirmationDialog
 import com.example.callog.presentation.components.ExpressiveEmptyState
 import com.example.callog.presentation.components.GlassyCard
+import com.example.callog.presentation.components.PendingCrmUpdate
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
 
@@ -172,7 +175,7 @@ fun WhatsAppScreen(
                                 onClick = { showHandoverDialog = true },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = AllSetAmber,
-                                    contentColor = Slate900
+                                    contentColor = MaterialTheme.colorScheme.surface
                                 ),
                                 shape = CallogShapes.buttonShape,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -347,7 +350,7 @@ fun WhatsAppScreen(
                     shape = CallogShapes.buttonShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AllSetAmber,
-                        contentColor = Slate900
+                        contentColor = MaterialTheme.colorScheme.surface
                     )
                 ) {
                     Text("Confirm Handover", style = CallogTypography.sectionTitle)
@@ -473,6 +476,7 @@ fun EditContactScreen(
     val contact = remember(contacts, contactId) { contacts.find { it.contactId == contactId } }
     var name by remember { mutableStateOf(contact?.name ?: "") }
     var email by remember { mutableStateOf(contact?.emails?.firstOrNull() ?: "") }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
     Scaffold(
         topBar = {
@@ -536,7 +540,28 @@ fun EditContactScreen(
 
             Button(
                 onClick = {
-                    onSaveSuccess(name.trim())
+                    val trimmedName = name.trim()
+                    val trimmedEmail = email.trim()
+                    val changes = buildList {
+                        val oldName = contact?.name.orEmpty()
+                        if (trimmedName != oldName) {
+                            add(CrmFieldChange("Client Name", oldValue = oldName.ifBlank { "None" }, newValue = trimmedName))
+                        }
+                        val oldEmail = contact?.emails?.firstOrNull().orEmpty()
+                        if (trimmedEmail != oldEmail) {
+                            add(CrmFieldChange("Email Address", oldValue = oldEmail.ifBlank { "None" }, newValue = trimmedEmail.ifBlank { "None" }))
+                        }
+                        if (isEmpty()) {
+                            add(CrmFieldChange("Client Name", newValue = trimmedName))
+                        }
+                    }
+                    pendingConfirmation = PendingCrmUpdate(
+                        title = "Confirm Client Details",
+                        description = "Review client details before saving to CRM.",
+                        changes = changes,
+                        confirmButtonLabel = "Confirm Save",
+                        onConfirm = { onSaveSuccess(trimmedName) }
+                    )
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = CallogShapes.buttonShape,
@@ -550,6 +575,11 @@ fun EditContactScreen(
             }
         }
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -562,6 +592,7 @@ fun AddFeedbackScreen(
 ) {
     var rating by remember { mutableStateOf(5) }
     var notes by remember { mutableStateOf("") }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
     Scaffold(
         topBar = {
@@ -632,7 +663,19 @@ fun AddFeedbackScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             Button(
-                onClick = { onFeedbackSubmitted(rating, notes.trim()) },
+                onClick = {
+                    val trimmedNotes = notes.trim()
+                    pendingConfirmation = PendingCrmUpdate(
+                        title = "Confirm Client Feedback",
+                        description = "Review rating and feedback before submitting to CRM.",
+                        changes = listOf(
+                            CrmFieldChange("Rating", newValue = "$rating/5"),
+                            CrmFieldChange("Feedback Notes", newValue = trimmedNotes.ifBlank { "None" })
+                        ),
+                        confirmButtonLabel = "Confirm Submit",
+                        onConfirm = { onFeedbackSubmitted(rating, trimmedNotes) }
+                    )
+                },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = CallogShapes.buttonShape,
                 colors = ButtonDefaults.buttonColors(
@@ -644,5 +687,10 @@ fun AddFeedbackScreen(
             }
         }
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 }
 

@@ -1,40 +1,32 @@
 package com.example.callog.presentation.navigation3
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.callog.core.telecom.TelecomRoleHelper
 import com.example.callog.di.TelecomEntryPoint
+import com.example.callog.presentation.components.AllSetQuickActionsSheet
 import com.example.callog.presentation.components.CallogBottomNavigation
-import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.screens.analytics.AnalyticsScreen
 import com.example.callog.presentation.screens.contacts.ContactDetailsScreen
 import com.example.callog.presentation.screens.contacts.ContactsScreen
-import com.example.callog.presentation.screens.developer.CallSimulatorScreen
+import com.example.callog.presentation.screens.crm.CrmHubScreen
 import com.example.callog.presentation.screens.developer.SyncLogsScreen
 import com.example.callog.presentation.screens.dialer.DialerScreen
 import com.example.callog.presentation.screens.logs.CallLogsScreen
@@ -42,7 +34,7 @@ import com.example.callog.presentation.screens.meetings.MeetingDetailsScreen
 import com.example.callog.presentation.screens.meetings.MeetingListScreen
 import com.example.callog.presentation.screens.meetings.ScheduleMeetingScreen
 import com.example.callog.presentation.screens.recordings.RecordingManagerScreen
-import com.example.callog.presentation.screens.settings.CrmRingtoneSettingsScreen
+import com.example.callog.presentation.screens.settings.CustomContactRingtonesScreen
 import com.example.callog.presentation.screens.settings.SettingsScreen
 import com.example.callog.presentation.screens.tasks.CreateTaskScreen
 import com.example.callog.presentation.screens.tasks.TaskDetailsScreen
@@ -53,24 +45,30 @@ import com.example.callog.presentation.viewmodel.CallViewModel
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.launch
 
+/**
+ * Primary and legacy navigation tab identifiers.
+ * Keeps existing enum entries intact for Nav3 persistence tests while elevating
+ * [CRM], [DIALER] ("Calls"), [CONTACTS], and [RECORDINGS] ("Vault") as the 4 primary tabs.
+ */
 enum class CrmBottomTab(
     val title: String,
     val icon: ImageVector
 ) {
-    CONTACTS("Contacts", Icons.Default.People),
-    DIALER("Dialer", Icons.Default.Dialpad),
+    CRM("CRM", Icons.Default.Workspaces),
+    CONTACTS("Contacts", Icons.Default.Contacts),
+    DIALER("Calls", Icons.Default.Call),
     CALL_LOGS("Call Logs", Icons.Default.History),
-    RECORDINGS("Recordings", Icons.Default.GraphicEq),
+    RECORDINGS("Vault", Icons.Default.GraphicEq),
     SETTINGS("Settings", Icons.Default.Settings)
 }
 
 /**
- * Top-level Client Navigation container with multi-backstack state and slide-out Menu Drawer:
- * 1. Dialer (Default screen: unified Recent Call Logs & Dialpad workspace)
- * 2. Contacts (Global CRM & local phonebook)
- * 3. Recordings (Audio vault with inline player)
- * 4. Settings (Preferences & tools)
- * + Center Action FAB with Quick Actions menu (Add Contact, Create Task, Schedule Meeting, Log Call)
+ * AllSet UI System 2.0 App Shell.
+ * - True 4-tab multi-backstack navigation (CRM, Calls, Contacts, Vault) with aligned landing tab.
+ * - Proper root BackHandler that exits the app cleanly at the CRM root.
+ * - Shell-level Modal Quick-Actions BottomSheet (never inside Scaffold.bottomBar).
+ * - Single context-aware FAB per root tab (zero competing FABs).
+ * - Standardized Navigation Drawer with Settings, Theme switch, Analytics, Sync, and PIN-gated Dev Tools.
  */
 @Composable
 fun CrmNav3Container(
@@ -89,9 +87,6 @@ fun CrmNav3Container(
     val telecomEntryPoint = remember(context) {
         EntryPointAccessors.fromApplication(context.applicationContext, TelecomEntryPoint::class.java)
     }
-    val ringtoneRepository = remember(telecomEntryPoint) {
-        telecomEntryPoint.ringtoneRepository()
-    }
     val oemDetector = remember(telecomEntryPoint) {
         telecomEntryPoint.oemCapabilityDetector()
     }
@@ -99,17 +94,13 @@ fun CrmNav3Container(
         telecomEntryPoint.recordingScanner()
     }
 
-    var isDefaultDialer by remember { mutableStateOf(TelecomRoleHelper.isDefaultDialer(context)) }
-    val roleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        isDefaultDialer = TelecomRoleHelper.isDefaultDialer(context)
-    }
-
-    val activeSims by callViewModel.activeSims.collectAsState()
     val isSyncing by callViewModel.isSyncing.collectAsState()
     val isDeveloperModeActive by callViewModel.isDeveloperModeActive.collectAsState()
     val autoLockTimeoutMinutes by callViewModel.autoLockTimeoutMinutes.collectAsState()
+
+    var showQuickActionsSheet by remember { mutableStateOf(false) }
+    var pendingOpenAddContact by remember { mutableStateOf(false) }
+    var pendingOpenDialpad by remember { mutableStateOf(false) }
 
     var showDeveloperPinDialog by remember { mutableStateOf(false) }
     var pendingDestination by remember { mutableStateOf<Nav3Key?>(null) }
@@ -119,27 +110,19 @@ fun CrmNav3Container(
 
     val tabRoots = remember {
         mapOf<CrmBottomTab, Nav3Key>(
-            CrmBottomTab.CONTACTS to Nav3Key.Contacts.ContactList,
+            CrmBottomTab.CRM to Nav3Key.CrmTab.Dashboard,
             CrmBottomTab.DIALER to Nav3Key.CrmTab.Dialer,
-            CrmBottomTab.CALL_LOGS to Nav3Key.CrmTab.CallLogs,
+            CrmBottomTab.CONTACTS to Nav3Key.Contacts.ContactList,
             CrmBottomTab.RECORDINGS to Nav3Key.CrmTab.Recordings,
+            CrmBottomTab.CALL_LOGS to Nav3Key.CrmTab.CallLogs,
             CrmBottomTab.SETTINGS to Nav3Key.CrmTab.Settings
         )
     }
 
     val multiStack = rememberNav3MultiBackStack(
-        initialTab = CrmBottomTab.DIALER,
+        initialTab = CrmBottomTab.CRM,
         tabRoots = tabRoots
     )
-
-    // Land directly on Lead CRM (CRM Workspace) when entering the main app
-    var hasLandedOnLeadCrm by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!hasLandedOnLeadCrm && callViewModel.pendingNavigationKey.value == null) {
-            hasLandedOnLeadCrm = true
-            multiStack.navigate(Nav3Key.CrmTab.Dashboard)
-        }
-    }
 
     // Deep link auto-routing from InCallActivity or external Intents
     val pendingNavKey by callViewModel.pendingNavigationKey.collectAsState()
@@ -149,15 +132,12 @@ fun CrmNav3Container(
                 is Nav3Key.Contacts.ContactDetails, is Nav3Key.Contacts.DeviceContactDetails -> {
                     multiStack.selectTab(CrmBottomTab.CONTACTS)
                 }
-
-                is Nav3Key.Task.TaskList, is Nav3Key.Task.CreateTask, is Nav3Key.Task.TaskDetails -> {
-                    // Task sub-routes
+                is Nav3Key.CrmTab.Dialer, is Nav3Key.CrmTab.CallLogs, is Nav3Key.CrmTab.Calls -> {
+                    multiStack.selectTab(CrmBottomTab.DIALER)
                 }
-
-                is Nav3Key.Meeting.MeetingList, is Nav3Key.Meeting.ScheduleMeeting, is Nav3Key.Meeting.MeetingDetails -> {
-                    // Meeting sub-routes
+                is Nav3Key.CrmTab.Recordings -> {
+                    multiStack.selectTab(CrmBottomTab.RECORDINGS)
                 }
-
                 else -> {}
             }
             multiStack.navigate(key)
@@ -193,16 +173,26 @@ fun CrmNav3Container(
         }
     }
 
-    // BackHandler: If drawer is open, close it; otherwise pop active tab stack; fallback to DIALER.
-    BackHandler(enabled = true) {
-        if (drawerState.isOpen) {
-            closeDrawer()
-        } else if (!multiStack.pop()) {
-            if (multiStack.selectedTab != CrmBottomTab.DIALER) {
-                multiStack.selectTab(CrmBottomTab.DIALER)
-            }
+    // Properly scoped BackHandler: exits cleanly when at CRM root with empty backstack & closed drawer
+    val shouldInterceptBack = drawerState.isOpen ||
+        showQuickActionsSheet ||
+        multiStack.currentStack.canPop ||
+        multiStack.selectedTab != CrmBottomTab.CRM
+
+    BackHandler(enabled = shouldInterceptBack) {
+        when {
+            showQuickActionsSheet -> showQuickActionsSheet = false
+            drawerState.isOpen -> closeDrawer()
+            multiStack.pop() -> Unit
+            multiStack.selectedTab != CrmBottomTab.CRM -> multiStack.selectTab(CrmBottomTab.CRM)
         }
     }
+
+    val currentKey = multiStack.currentKey
+    val isTopLevelTabScreen = currentKey == Nav3Key.CrmTab.Dashboard ||
+        currentKey == Nav3Key.CrmTab.Dialer ||
+        currentKey == Nav3Key.Contacts.ContactList ||
+        currentKey == Nav3Key.CrmTab.Recordings
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -211,222 +201,209 @@ fun CrmNav3Container(
             val devicePhoneNumber by callViewModel.devicePhoneNumber.collectAsState()
 
             ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
                 drawerContentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.width(300.dp)
+                modifier = Modifier.width(304.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                        .padding(horizontal = AllSetSpacing.lg, vertical = AllSetSpacing.md),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        // 1. Clean Executive Brand Header
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(AllSetSpacing.sm)
+                    ) {
+                        // Brand & Profile Header
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.Transparent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(AllSetBlue, Color(0xFF6366F1))
-                                    ),
-                                    shape = RoundedCornerShape(16.dp)
-                                )
+                            shape = CallogShapes.card,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Row(
+                                modifier = Modifier.padding(AllSetSpacing.lg),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(AllSetSpacing.md)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.2f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PhoneInTalk,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = "AllSet CRM",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                        Text(
-                                            text = deviceOwnerName.ifBlank { "Sales Call Workspace" },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.88f)
-                                        )
-                                    }
-                                }
-
-                                if (devicePhoneNumber.isNotBlank()) {
-                                    Text(
-                                        text = devicePhoneNumber,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.78f)
+                                    Icon(
+                                        imageVector = Icons.Default.PhoneInTalk,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
-                            }
-                        }
-
-                        // 2. Compact Default Phone App prompt (shown only when not set)
-                        if (!isDefaultDialer) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Amber500.copy(alpha = 0.12f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Amber500.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PhoneInTalk,
-                                            contentDescription = null,
-                                            tint = Amber500,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AllSet CRM",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = deviceOwnerName.ifBlank { "Sales Workspace" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (devicePhoneNumber.isNotBlank()) {
                                         Text(
-                                            text = "Set Default Phone App",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            val intent = TelecomRoleHelper.createRequestDialerRoleIntent(context)
-                                            if (intent != null) {
-                                                roleLauncher.launch(intent)
-                                            }
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            "Enable",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Amber500
+                                            text = devicePhoneNumber,
+                                            style = CallogTypography.denseData,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(modifier = Modifier.height(AllSetSpacing.xs))
 
-                        // 3. Focused CRM Workspace Menu (non-redundant screens only)
                         Text(
                             text = "WORKSPACE",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
 
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.BusinessCenter, contentDescription = null) },
-                            label = { Text("Leads Master & CRM", fontWeight = FontWeight.SemiBold) },
-                            selected = multiStack.currentKey == Nav3Key.CrmTab.Dashboard,
-                            onClick = {
-                                multiStack.navigate(Nav3Key.CrmTab.Dashboard)
-                                closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Analytics, contentDescription = null) },
-                            label = { Text("Analytics & Reports", fontWeight = FontWeight.Medium) },
-                            selected = multiStack.currentKey == Nav3Key.CrmTab.Analytics,
+                        DrawerNavItem(
+                            icon = Icons.Default.Analytics,
+                            label = "Analytics & Reports",
+                            selected = currentKey == Nav3Key.CrmTab.Analytics,
                             onClick = {
                                 multiStack.navigate(Nav3Key.CrmTab.Analytics)
                                 closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            shape = RoundedCornerShape(12.dp)
+                            }
                         )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.TaskAlt, contentDescription = null) },
-                            label = { Text("Tasks & Follow-ups", fontWeight = FontWeight.Medium) },
-                            selected = multiStack.currentKey == Nav3Key.Task.TaskList,
+                        DrawerNavItem(
+                            icon = Icons.Default.TaskAlt,
+                            label = "Tasks & Follow-ups",
+                            selected = currentKey == Nav3Key.Task.TaskList,
                             onClick = {
                                 multiStack.navigate(Nav3Key.Task.TaskList)
                                 closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            shape = RoundedCornerShape(12.dp)
+                            }
                         )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Event, contentDescription = null) },
-                            label = { Text("Meetings & Schedule", fontWeight = FontWeight.Medium) },
-                            selected = multiStack.currentKey == Nav3Key.Meeting.MeetingList,
+                        DrawerNavItem(
+                            icon = Icons.Default.Event,
+                            label = "Meetings & Schedule",
+                            selected = currentKey == Nav3Key.Meeting.MeetingList,
                             onClick = {
                                 multiStack.navigate(Nav3Key.Meeting.MeetingList)
                                 closeDrawer()
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            shape = RoundedCornerShape(12.dp)
+                            }
                         )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = AllSetSpacing.xs),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+
+                        Text(
+                            text = "PREFERENCES & ACCOUNT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+
+                        DrawerNavItem(
+                            icon = Icons.Default.Settings,
+                            label = "Settings & SIM Setup",
+                            selected = currentKey == Nav3Key.CrmTab.Settings,
+                            onClick = {
+                                multiStack.navigate(Nav3Key.CrmTab.Settings)
+                                closeDrawer()
+                            }
+                        )
+                        DrawerNavItem(
+                            icon = Icons.Default.LibraryMusic,
+                            label = "Custom Contact Ringtones",
+                            selected = currentKey == Nav3Key.CrmTab.CustomContactRingtones,
+                            onClick = {
+                                multiStack.navigate(Nav3Key.CrmTab.CustomContactRingtones)
+                                closeDrawer()
+                            }
+                        )
+                        DrawerNavItem(
+                            icon = Icons.Default.Mic,
+                            label = "Recording Setup",
+                            selected = currentKey == Nav3Key.CrmTab.RecordingSettings,
+                            onClick = {
+                                multiStack.navigate(Nav3Key.CrmTab.RecordingSettings)
+                                closeDrawer()
+                            }
+                        )
+                        DrawerNavItem(
+                            icon = Icons.Default.DeveloperMode,
+                            label = "Developer Diagnostics",
+                            selected = false,
+                            onClick = { navigateOrPromptPin(null, true) }
+                        )
+
+                        // Quick Theme Toggle Row
+                        Surface(
+                            shape = CallogShapes.interactive,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = AllSetSpacing.xs)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (darkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = if (darkTheme) "Dark Mode" else "Light Mode",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Switch(
+                                    checked = darkTheme,
+                                    onCheckedChange = onDarkThemeChange
+                                )
+                            }
+                        }
                     }
 
-                    // 4. Clean Drawer Footer
+                    // Drawer Footer
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = AllSetSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(AllSetSpacing.sm)
                     ) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         FilledTonalButton(
                             onClick = {
@@ -436,18 +413,14 @@ fun CrmNav3Container(
                             enabled = !isSyncing,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                                .height(46.dp),
+                            shape = CallogShapes.buttonShape
                         ) {
                             if (isSyncing) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Syncing...", fontWeight = FontWeight.SemiBold)
@@ -463,7 +436,7 @@ fun CrmNav3Container(
                         }
 
                         Text(
-                            text = "AllSet CRM • v1.0.0",
+                            text = "AllSet CRM • v2.0",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -476,50 +449,48 @@ fun CrmNav3Container(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                val hideBottomBar = multiStack.currentKey is Nav3Key.Contacts.ContactDetails ||
-                    multiStack.currentKey is Nav3Key.Contacts.DeviceContactDetails
-                if (!hideBottomBar) {
+                if (isTopLevelTabScreen) {
                     CallogBottomNavigation(
                         selectedTab = multiStack.selectedTab,
                         onTabSelected = { tab ->
                             multiStack.selectTab(tab, popToRootIfSelected = true)
-                        },
-                        onAddContact = {
-                            multiStack.selectTab(CrmBottomTab.CONTACTS, popToRootIfSelected = true)
-                        },
-                        onCreateTask = {
-                            multiStack.navigate(Nav3Key.Task.CreateTask())
-                        },
-                        onScheduleMeeting = {
-                            multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting())
-                        },
-                        onLogCall = {
-                            multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = true)
-                        },
-                        onOpenLeadsMaster = {
-                            multiStack.navigate(Nav3Key.CrmTab.Dashboard)
                         }
+                    )
+                }
+            },
+            floatingActionButton = {
+                // Single context-aware FAB on CRM root tab.
+                // Calls & Contacts own their own contextual FAB (Dialpad / Add Contact) so zero competing FABs ever appear.
+                if (currentKey == Nav3Key.CrmTab.Dashboard) {
+                    ExtendedFloatingActionButton(
+                        onClick = { showQuickActionsSheet = true },
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("Quick Add") },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = CallogShapes.card
                     )
                 }
             },
             containerColor = MaterialTheme.colorScheme.background
         ) { innerPadding ->
-            val tabModifier = modifier.padding(innerPadding)
+            val tabModifier = modifier
+                .fillMaxSize()
+                .padding(innerPadding)
 
             Nav3Display(
                 backStack = multiStack.currentStack,
                 modifier = tabModifier,
-                enableBackHandler = false // Outer handler manages multi-tab fallback
+                enableBackHandler = false
             ) { key ->
                 when (key) {
-                    // --- 0. CRM Leads Master Hub (Pipeline, Tasks, Meetings, Overview) ---
+                    // --- 1. CRM Tab (Landing Tab) ---
                     is Nav3Key.CrmTab.Dashboard -> {
-                        com.example.callog.presentation.screens.crm.CrmHubScreen(
+                        CrmHubScreen(
                             callViewModel = callViewModel,
                             analyticsViewModel = analyticsViewModel,
                             onViewAllLogsClick = {
-                                multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = false)
-                                multiStack.navigate(Nav3Key.CrmTab.CallLogs)
+                                multiStack.selectTab(CrmBottomTab.DIALER, popToRootIfSelected = true)
                             },
                             onCallClick = onCallClick,
                             onCreateTaskClick = {
@@ -537,11 +508,14 @@ fun CrmNav3Container(
                             onContactClick = { contactId ->
                                 multiStack.navigate(Nav3Key.Contacts.ContactDetails(contactId = contactId))
                             },
-                            onMenuClick = openDrawer
+                            onMenuClick = openDrawer,
+                            onSettingsClick = {
+                                multiStack.navigate(Nav3Key.CrmTab.Settings)
+                            }
                         )
                     }
 
-                    // --- 1. Dialer Screen ---
+                    // --- 2. Calls Tab (Unified Recents + Dialpad) ---
                     is Nav3Key.CrmTab.Dialer -> {
                         DialerScreen(
                             onCallClick = onCallClick,
@@ -549,21 +523,24 @@ fun CrmNav3Container(
                                 multiStack.selectTab(CrmBottomTab.CONTACTS)
                                 multiStack.navigate(Nav3Key.Contacts.ContactDetails(contactId = contactId))
                             },
-                            onMenuClick = openDrawer
+                            onMenuClick = openDrawer,
+                            openDialpadRequested = pendingOpenDialpad,
+                            onConsumeDialpadRequest = { pendingOpenDialpad = false }
                         )
                     }
 
-                    // --- 2. Call Logs Screen ---
                     is Nav3Key.CrmTab.CallLogs, is Nav3Key.CrmTab.Calls -> {
                         CallLogsScreen(
                             viewModel = callViewModel,
                             onCallClick = onCallClick,
-                            onBackClick = null,
+                            onBackClick = if (multiStack.currentStack.canPop) {
+                                { multiStack.pop() }
+                            } else null,
                             onMenuClick = openDrawer
                         )
                     }
 
-                    // --- 3. Contacts Screen (Global Supabase & Local) ---
+                    // --- 3. Contacts Tab ---
                     is Nav3Key.Contacts.ContactList -> {
                         ContactsScreen(
                             viewModel = callViewModel,
@@ -573,7 +550,9 @@ fun CrmNav3Container(
                             onDeviceContactClick = { androidContactId ->
                                 multiStack.navigate(Nav3Key.Contacts.DeviceContactDetails(androidContactId = androidContactId))
                             },
-                            onMenuClick = openDrawer
+                            onMenuClick = openDrawer,
+                            openAddContactRequested = pendingOpenAddContact,
+                            onConsumeAddContactRequest = { pendingOpenAddContact = false }
                         )
                     }
 
@@ -593,7 +572,7 @@ fun CrmNav3Container(
 
                     is Nav3Key.Contacts.DeviceContactDetails -> {
                         val entryPoint = remember(context) {
-                            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            EntryPointAccessors.fromApplication(
                                 context.applicationContext,
                                 com.example.callog.di.ContactsDirectoryEntryPoint::class.java
                             )
@@ -610,17 +589,19 @@ fun CrmNav3Container(
                         )
                     }
 
-                    // --- 4. Recording List Screen ---
+                    // --- 4. Vault Tab (Recordings + Analytics Access) ---
                     is Nav3Key.CrmTab.Recordings -> {
                         RecordingManagerScreen(
                             viewModel = callViewModel,
                             onCallClick = onCallClick,
-                            onMenuClick = openDrawer
+                            onMenuClick = openDrawer,
+                            onOpenAnalytics = {
+                                multiStack.navigate(Nav3Key.CrmTab.Analytics)
+                            }
                         )
                     }
 
-
-                    // --- 6. Analytics Standalone Screen ---
+                    // --- Analytics ---
                     is Nav3Key.CrmTab.Analytics -> {
                         AnalyticsScreen(
                             viewModel = analyticsViewModel,
@@ -629,53 +610,17 @@ fun CrmNav3Container(
                         )
                     }
 
-                    // --- 7. CRM Ringtone Policy Settings Screen ---
-                    is Nav3Key.CrmTab.RingtoneSettings -> {
-                        CrmRingtoneSettingsScreen(
-                            ringtoneRepository = ringtoneRepository,
-                            onBackClick = { multiStack.pop() },
-                            onMenuClick = openDrawer,
-                            onNavigateToCustomContactRingtones = {
-                                multiStack.navigate(Nav3Key.CrmTab.CustomContactRingtones)
-                            }
-                        )
-                    }
-
-                    // --- 7.2 Custom Contact Ringtones Screen ---
-                    is Nav3Key.CrmTab.CustomContactRingtones -> {
-                        val contactsEntryPoint = remember(context) {
-                            EntryPointAccessors.fromApplication(
-                                context.applicationContext,
-                                com.example.callog.di.ContactsDirectoryEntryPoint::class.java
-                            )
-                        }
-                        com.example.callog.presentation.screens.settings.CustomContactRingtonesScreen(
-                            deviceContactsRepository = contactsEntryPoint.deviceContactsRepository(),
-                            contactRingtoneCoordinator = contactsEntryPoint.contactRingtoneCoordinator(),
-                            onBackClick = { multiStack.pop() },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    // --- 7.5 OEM Recording Setup Screen ---
-                    is Nav3Key.CrmTab.RecordingSettings -> {
-                        com.example.callog.presentation.screens.settings.RecordingSettingsScreen(
-                            oemDetector = oemDetector,
-                            recordingScanner = recordingScanner,
-                            onBackClick = { multiStack.pop() }
-                        )
-                    }
-
-                    // --- 8. Settings Screen ---
+                    // --- Settings & Sub-Screens ---
                     is Nav3Key.CrmTab.Settings -> {
                         SettingsScreen(
                             viewModel = callViewModel,
                             darkTheme = darkTheme,
                             onDarkThemeChange = onDarkThemeChange,
                             onNavigateToDeveloperDashboard = onNavigateToDeveloperDashboard,
-                            onNavigateToRingtoneSettings = {
-                                multiStack.navigate(Nav3Key.CrmTab.RingtoneSettings)
-                            },
+                            onBackClick = if (multiStack.currentStack.canPop) {
+                                { multiStack.pop() }
+                            } else null,
+                            onOpenDrawer = openDrawer,
                             onNavigateToCustomContactRingtones = {
                                 multiStack.navigate(Nav3Key.CrmTab.CustomContactRingtones)
                             },
@@ -685,11 +630,36 @@ fun CrmNav3Container(
                         )
                     }
 
-                    // --- Task Sub-Flows ---
+                    is Nav3Key.CrmTab.RingtoneSettings,
+                    is Nav3Key.CrmTab.CustomContactRingtones -> {
+                        CustomContactRingtonesScreen(
+                            onBackClick = { multiStack.pop() },
+                            onContactProfileClick = { targetId ->
+                                multiStack.navigate(Nav3Key.Contacts.ContactDetails(contactId = targetId))
+                            },
+                            onDeviceContactClick = { androidContactId ->
+                                multiStack.navigate(Nav3Key.Contacts.DeviceContactDetails(androidContactId = androidContactId))
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    is Nav3Key.CrmTab.RecordingSettings -> {
+                        com.example.callog.presentation.screens.settings.RecordingSettingsScreen(
+                            oemDetector = oemDetector,
+                            recordingScanner = recordingScanner,
+                            onBackClick = { multiStack.pop() }
+                        )
+                    }
+
+                    // --- Tasks ---
                     is Nav3Key.Task.TaskList -> {
                         TaskListScreen(
                             onCreateTaskClick = { multiStack.navigate(Nav3Key.Task.CreateTask()) },
                             onTaskClick = { taskId -> multiStack.navigate(Nav3Key.Task.TaskDetails(taskId = taskId)) },
+                            onBackClick = if (multiStack.currentStack.canPop) {
+                                { multiStack.pop() }
+                            } else null,
                             viewModel = callViewModel
                         )
                     }
@@ -711,11 +681,14 @@ fun CrmNav3Container(
                         )
                     }
 
-                    // --- Meeting Sub-Flows ---
+                    // --- Meetings ---
                     is Nav3Key.Meeting.MeetingList -> {
                         MeetingListScreen(
                             onScheduleMeetingClick = { multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting()) },
                             onMeetingClick = { meetingId -> multiStack.navigate(Nav3Key.Meeting.MeetingDetails(meetingId = meetingId)) },
+                            onBackClick = if (multiStack.currentStack.canPop) {
+                                { multiStack.pop() }
+                            } else null,
                             viewModel = callViewModel
                         )
                     }
@@ -737,7 +710,7 @@ fun CrmNav3Container(
                         )
                     }
 
-                    // --- Developer Logs Flow ---
+                    // --- Developer Logs ---
                     is Nav3Key.CrmTab.DeveloperLogs -> {
                         SyncLogsScreen(
                             viewModel = callViewModel,
@@ -745,10 +718,15 @@ fun CrmNav3Container(
                         )
                     }
 
-
                     else -> {
-                        Box(modifier = Modifier.padding(innerPadding)) {
-                            Text("Unknown Destination: $key")
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Unknown Destination: $key",
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
                         }
                     }
                 }
@@ -756,7 +734,32 @@ fun CrmNav3Container(
         }
     }
 
+    // Shell-level Modal Quick Actions Sheet (NEVER inside Scaffold.bottomBar)
+    if (showQuickActionsSheet) {
+        AllSetQuickActionsSheet(
+            onDismiss = { showQuickActionsSheet = false },
+            onAddContact = {
+                multiStack.selectTab(CrmBottomTab.CONTACTS)
+                tabRoots[CrmBottomTab.CONTACTS]?.let { multiStack.currentStack.resetToRoot(it) }
+                pendingOpenAddContact = true
+            },
+            onCreateTask = {
+                multiStack.navigate(Nav3Key.Task.CreateTask())
+            },
+            onScheduleMeeting = {
+                multiStack.navigate(Nav3Key.Meeting.ScheduleMeeting())
+            },
+            onOpenDialpad = {
+                multiStack.selectTab(CrmBottomTab.DIALER)
+                tabRoots[CrmBottomTab.DIALER]?.let { multiStack.currentStack.resetToRoot(it) }
+                pendingOpenDialpad = true
+            }
+        )
+    }
+
+    // Accessible Light/Dark Developer PIN Dialog (fixes invisible text in Light Mode)
     if (showDeveloperPinDialog) {
+        val colors = AllSetTheme.colors
         AlertDialog(
             onDismissRequest = {
                 showDeveloperPinDialog = false
@@ -773,17 +776,21 @@ fun CrmNav3Container(
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = null,
-                        tint = Amber500,
+                        tint = colors.warning,
                         modifier = Modifier.size(22.dp)
                     )
-                    Text("Developer Authentication", color = Slate50, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Developer Authentication",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Preferences & Tools are locked in this environment. Enter developer PIN to access:",
-                        color = Slate300,
+                        text = "Enter the developer PIN to access diagnostics and sync logs:",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
@@ -798,19 +805,13 @@ fun CrmNav3Container(
                         singleLine = true,
                         isError = pinError,
                         supportingText = if (pinError) {
-                            { Text("Incorrect developer PIN", color = Red500) }
+                            { Text("Incorrect developer PIN", color = MaterialTheme.colorScheme.error) }
                         } else null,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                            keyboardType = KeyboardType.NumberPassword
                         ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Teal400,
-                            unfocusedBorderColor = Slate600,
-                            focusedTextColor = Slate50,
-                            unfocusedTextColor = Slate100,
-                            cursorColor = Teal400
-                        ),
+                        shape = CallogShapes.inputShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -823,7 +824,7 @@ fun CrmNav3Container(
                             showDeveloperPinDialog = false
                             android.widget.Toast.makeText(
                                 context,
-                                "Preferences & Tools unlocked! (Auto-locks after ${autoLockTimeoutMinutes}m idle)",
+                                "Developer tools unlocked (auto-locks after ${autoLockTimeoutMinutes}m idle)",
                                 android.widget.Toast.LENGTH_SHORT
                             ).show()
                             closeDrawer()
@@ -840,7 +841,7 @@ fun CrmNav3Container(
                             pinError = true
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Teal500)
+                    shape = CallogShapes.buttonShape
                 ) {
                     Text("Unlock", fontWeight = FontWeight.Bold)
                 }
@@ -853,11 +854,41 @@ fun CrmNav3Container(
                     pinInput = ""
                     pinError = false
                 }) {
-                    Text("Cancel", color = Slate400)
+                    Text("Cancel")
                 }
             },
-            containerColor = Slate900,
-            shape = RoundedCornerShape(16.dp)
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = CallogShapes.dialog
         )
     }
+}
+
+@Composable
+private fun DrawerNavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    NavigationDrawerItem(
+        icon = { Icon(icon, contentDescription = null) },
+        label = {
+            Text(
+                text = label,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        selected = selected,
+        onClick = onClick,
+        colors = NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurface
+        ),
+        shape = CallogShapes.interactive
+    )
 }

@@ -30,7 +30,10 @@ import kotlinx.coroutines.launch
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
 import android.provider.DocumentsContract
+import android.provider.Settings
+import android.os.Build
 import android.os.Environment
 import android.net.Uri
 import android.util.Log
@@ -45,7 +48,8 @@ fun SettingsScreen(
     darkTheme: Boolean,
     onDarkThemeChange: (Boolean) -> Unit,
     onNavigateToDeveloperDashboard: () -> Unit,
-    onNavigateToRingtoneSettings: (() -> Unit)? = null,
+    onBackClick: (() -> Unit)? = null,
+    onOpenDrawer: (() -> Unit)? = null,
     onNavigateToCustomContactRingtones: (() -> Unit)? = null,
     onNavigateToRecordingSettings: (() -> Unit)? = null,
     authViewModel: AuthViewModel = hiltViewModel(),
@@ -61,6 +65,7 @@ fun SettingsScreen(
     var developerPinInput by remember { mutableStateOf("") }
     val isDeveloperModeActive by viewModel.isDeveloperModeActive.collectAsState()
     val autoLockTimeoutMinutes by viewModel.autoLockTimeoutMinutes.collectAsState()
+    val postCallCrmEnabled by viewModel.postCallCrmEnabled.collectAsState()
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -118,29 +123,23 @@ fun SettingsScreen(
     val selectedSimDisplayName by viewModel.selectedSimDisplayName.collectAsState()
     val selectedSimPhoneNumber by viewModel.selectedSimPhoneNumber.collectAsState()
 
-    var isDefaultDialer by remember { mutableStateOf(com.example.callog.core.telecom.TelecomRoleHelper.isDefaultDialer(context)) }
-    val roleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        isDefaultDialer = com.example.callog.core.telecom.TelecomRoleHelper.isDefaultDialer(context)
-    }
-
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Settings", fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            com.example.callog.presentation.components.AllSetTopBar(
+                title = "Settings",
+                subtitle = "Account, SIM, Recording & Sync",
+                onBackClick = onBackClick,
+                onMenuClick = if (onBackClick == null) onOpenDrawer else null
             )
         },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -153,7 +152,7 @@ fun SettingsScreen(
                         text = "Account",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Slate50
+                        color = MaterialTheme.colorScheme.onBackground
                     )
 
                     GlassyCard(modifier = Modifier.fillMaxWidth()) {
@@ -166,13 +165,13 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(Teal500.copy(alpha = 0.18f)),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.VerifiedUser,
                                         contentDescription = null,
-                                        tint = Teal300,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -180,18 +179,18 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = signedInUser.fullName.ifBlank { signedInUser.email },
-                                        color = Slate50,
+                                        color = MaterialTheme.colorScheme.onBackground,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
                                         text = signedInUser.email,
-                                        color = Slate400,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                     if (signedInUser.roles.isNotEmpty()) {
                                         Text(
                                             text = "Roles: ${signedInUser.roles.joinToString(", ")}",
-                                            color = Teal300,
+                                            color = MaterialTheme.colorScheme.primary,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
@@ -221,7 +220,7 @@ fun SettingsScreen(
                 text = "Preferences",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Slate50
+                color = MaterialTheme.colorScheme.onBackground
             )
 
             GlassyCard(modifier = Modifier.fillMaxWidth()) {
@@ -235,51 +234,51 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Teal500.copy(alpha = 0.15f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Brightness4,
                                 contentDescription = null,
-                                tint = Teal300,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("Dark Theme Mode", color = Slate50, fontWeight = FontWeight.SemiBold)
-                            Text("Force Slate dark aesthetics", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                            Text("Dark Theme Mode", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
+                            Text("Force Slate dark aesthetics", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Switch(
                         checked = darkTheme,
                         onCheckedChange = onDarkThemeChange,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Teal300,
-                            checkedTrackColor = Teal500,
-                            uncheckedThumbColor = Slate400,
-                            uncheckedTrackColor = Slate800
+                            checkedThumbColor = MaterialTheme.colorScheme.primary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         )
                     )
                 }
             }
         }
 
-        // 1.2. Call Experience & Default Phone Role
+        // 1.15. Post-Call CRM Wrap-Up Hub
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "Call Experience",
+                text = "Post-Call CRM Wrap-Up",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Slate50
+                color = MaterialTheme.colorScheme.onBackground
             )
 
             GlassyCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -289,196 +288,193 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(if (isDefaultDialer) Green500.copy(alpha = 0.15f) else Amber500.copy(alpha = 0.15f)),
+                                    .background(AllSetBlue.copy(alpha = 0.15f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.PhoneInTalk,
+                                    imageVector = Icons.Default.AssignmentTurnedIn,
                                     contentDescription = null,
-                                    tint = if (isDefaultDialer) Green500 else Amber500,
+                                    tint = AllSetLavender,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
-                                Text("Default Phone App", color = Slate50, fontWeight = FontWeight.SemiBold)
+                                Text("Show Post-Call CRM Hub", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    text = if (isDefaultDialer) "Enabled — Custom CRM call UI & status ringtones active" else "Not default — Required for custom call screen",
-                                    color = if (isDefaultDialer) Green500 else Slate400,
+                                    "Open contact CRM & activity wrap-up after every call",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = postCallCrmEnabled,
+                            onCheckedChange = { viewModel.setPostCallCrmEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.primary,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                        )
+                    }
 
-                        if (!isDefaultDialer) {
-                            Button(
-                                onClick = {
-                                    val intent = com.example.callog.core.telecom.TelecomRoleHelper.createRequestDialerRoleIntent(context)
-                                    if (intent != null) {
-                                        roleLauncher.launch(intent)
-                                    } else {
-                                        Toast.makeText(context, "Role manager not available", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.height(36.dp)
-                            ) {
-                                Text("Set Default", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Green500.copy(alpha = 0.15f))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
+                    if (postCallCrmEnabled) {
+                        val canDrawOverlays = remember {
+                            mutableStateOf(
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    Settings.canDrawOverlays(context)
+                                } else true
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Active",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Green500
+                                    text = if (canDrawOverlays.value) "Auto-Popup Ready (Native Dialer)" else "Enable Auto-Popup for Native Calls",
+                                    color = if (canDrawOverlays.value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (canDrawOverlays.value) {
+                                        "Post-Call CRM opens automatically after system dialer calls"
+                                    } else {
+                                        "Without overlay permission, a heads-up notification opens Post-Call CRM"
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (!canDrawOverlays.value && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                        runCatching { context.startActivity(intent) }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Enable", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1.2. Call Experience (Ringtones & Recording)
+        if (onNavigateToCustomContactRingtones != null ||
+            onNavigateToRecordingSettings != null
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Call Experience",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                GlassyCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        var hasPrecedingItem = false
+
+                        if (onNavigateToCustomContactRingtones != null) {
+                            hasPrecedingItem = true
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateToCustomContactRingtones() }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.LibraryMusic,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text("Custom Contact Ringtones", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
+                                        Text("Assign individual ringtones & filter by lead status", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
-                    }
 
-                    Text(
-                        text = "Set Callog as your default phone app to enable custom CRM caller identification, active in-call controls, locked-screen overlay, and status-based ringtones. Emergency calls will always route normally.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Slate400
-                    )
+                        if (onNavigateToRecordingSettings != null) {
+                            if (hasPrecedingItem) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+                            }
 
-                    if (onNavigateToRingtoneSettings != null) {
-                        HorizontalDivider(color = Slate800)
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToRingtoneSettings() }
-                                .padding(vertical = 4.dp)
-                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateToRecordingSettings() }
+                                    .padding(vertical = 4.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(AllSetBlue.copy(alpha = 0.15f)),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MusicNote,
-                                        contentDescription = null,
-                                        tint = AllSetLavender,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.GraphicEq,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text("OEM Call Recording Bridge", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
+                                        Text("Hardware capability detection & auto-sync setup", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
-                                Column {
-                                    Text("CRM Ringtone Rules", color = Slate50, fontWeight = FontWeight.SemiBold)
-                                    Text("Distinct tones for Hot, Warm & Customer calls", color = Slate400, style = MaterialTheme.typography.bodySmall)
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = Slate400,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    if (onNavigateToCustomContactRingtones != null) {
-                        HorizontalDivider(color = Slate800)
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToCustomContactRingtones() }
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(Teal500.copy(alpha = 0.15f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.LibraryMusic,
-                                        contentDescription = null,
-                                        tint = Teal300,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Column {
-                                    Text("Custom Contact Ringtones", color = Slate50, fontWeight = FontWeight.SemiBold)
-                                    Text("Assign individual ringtones per device contact", color = Slate400, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = Slate400,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    if (onNavigateToRecordingSettings != null) {
-                        HorizontalDivider(color = Slate800)
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToRecordingSettings() }
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(Teal500.copy(alpha = 0.15f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.GraphicEq,
-                                        contentDescription = null,
-                                        tint = Teal400,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Column {
-                                    Text("OEM Call Recording Bridge", color = Slate50, fontWeight = FontWeight.SemiBold)
-                                    Text("Hardware capability detection & auto-sync setup", color = Slate400, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = Slate400,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
                     }
                 }
@@ -491,7 +487,7 @@ fun SettingsScreen(
                 text = "Business SIM Filtering",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Slate50
+                color = MaterialTheme.colorScheme.onBackground
             )
 
             GlassyCard(modifier = Modifier.fillMaxWidth()) {
@@ -506,24 +502,24 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Teal500.copy(alpha = 0.15f)),
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.SimCard,
                                     contentDescription = null,
-                                    tint = Teal300,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
-                                Text("Filter Calls by SIM", color = Slate50, fontWeight = FontWeight.SemiBold)
+                                Text("Filter Calls by SIM", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
                                 if (selectedSimId != android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
                                     val simLabel = if (selectedSimDisplayName.isNotEmpty()) selectedSimDisplayName else selectedSimCarrier
-                                    Text("Selected: $simLabel (SIM ${selectedSimSlot + 1})\n$selectedSimPhoneNumber", color = Teal300, style = MaterialTheme.typography.bodySmall)
+                                    Text("Selected: $simLabel (SIM ${selectedSimSlot + 1})\n$selectedSimPhoneNumber", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                 } else {
-                                    Text("Not configured - Syncing suspended", color = Red500, style = MaterialTheme.typography.bodySmall)
+                                    Text("Not configured - Syncing suspended", color = AllSetTheme.colors.danger, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -666,14 +662,14 @@ fun SettingsScreen(
                 text = "Device Configuration",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Slate50
+                color = MaterialTheme.colorScheme.onBackground
             )
 
             GlassyCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(
                         text = "Specify the owner name and phone number of this device to identify and group synced logs in Firestore and local tracebacks. Admin access is required to edit.",
-                        color = Slate400,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
 
@@ -681,23 +677,23 @@ fun SettingsScreen(
                         value = deviceNumberInput,
                         onValueChange = { deviceNumberInput = it },
                         readOnly = !isConfigUnlocked,
-                        label = { Text("Phone Number of this Device", color = Slate400) },
+                        label = { Text("Phone Number of this Device", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         modifier = Modifier.fillMaxWidth(),
                         leadingIcon = {
                             Icon(
                                 imageVector = if (isConfigUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = if (isConfigUnlocked) Teal300 else Slate400
+                                tint = if (isConfigUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Slate50,
-                            unfocusedTextColor = Slate50,
-                            disabledTextColor = Slate400,
-                            focusedBorderColor = Teal300,
-                            unfocusedBorderColor = Slate700,
-                            focusedLabelColor = Teal300,
-                            cursorColor = Teal300
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            focusedLabelColor = MaterialTheme.colorScheme.primary,
+                            cursorColor = MaterialTheme.colorScheme.primary
                         ),
                         singleLine = true
                     )
@@ -706,16 +702,16 @@ fun SettingsScreen(
                         value = deviceOwnerNameInput,
                         onValueChange = { deviceOwnerNameInput = it },
                         readOnly = !isConfigUnlocked,
-                        label = { Text("Owner Name of this Device", color = Slate400) },
+                        label = { Text("Owner Name of this Device", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Slate50,
-                            unfocusedTextColor = Slate50,
-                            disabledTextColor = Slate400,
-                            focusedBorderColor = Teal300,
-                            unfocusedBorderColor = Slate700,
-                            focusedLabelColor = Teal300,
-                            cursorColor = Teal300
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            focusedLabelColor = MaterialTheme.colorScheme.primary,
+                            cursorColor = MaterialTheme.colorScheme.primary
                         ),
                         singleLine = true
                     )
@@ -729,8 +725,8 @@ fun SettingsScreen(
                                 onClick = { showPasswordDialog = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Teal500,
-                                    contentColor = Slate50
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
                                 )
                             ) {
                                 Text("Unlock Settings", fontWeight = FontWeight.Bold)
@@ -744,8 +740,8 @@ fun SettingsScreen(
                                 },
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Teal500,
-                                    contentColor = Slate50
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
                                 )
                             ) {
                                 Text("Save Settings", fontWeight = FontWeight.Bold)
@@ -755,8 +751,8 @@ fun SettingsScreen(
                                 onClick = { isConfigUnlocked = false },
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Slate700,
-                                    contentColor = Slate50
+                                    containerColor = MaterialTheme.colorScheme.outlineVariant,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
                                 )
                             ) {
                                 Text("Lock Settings", fontWeight = FontWeight.Bold)
@@ -774,14 +770,14 @@ fun SettingsScreen(
                 text = "Recording Storage Configuration",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Slate50
+                color = MaterialTheme.colorScheme.onBackground
             )
 
             GlassyCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(
                         text = "In-call recordings are saved directly into a dedicated directory on your phone storage so you can easily access and manage audio files.",
-                        color = Slate400,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
 
@@ -793,12 +789,12 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 text = if (customPathState.isNotEmpty()) "Custom Storage Directory:" else "Dedicated Storage Directory (Default):",
-                                color = Slate400,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Text(
                                 text = if (customPathState.isNotEmpty()) customPathState else "Internal Storage / Recordings / Callog",
-                                color = if (customPathState.isNotEmpty()) Slate50 else Teal300,
+                                color = if (customPathState.isNotEmpty()) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -809,7 +805,7 @@ fun SettingsScreen(
                                 OutlinedButton(
                                     onClick = { viewModel.saveCustomRecordingPath("") },
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = Slate400
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 ) {
                                     Text("Reset", fontWeight = FontWeight.Bold)
@@ -819,8 +815,8 @@ fun SettingsScreen(
                             Button(
                                 onClick = { folderPickerLauncher.launch(null) },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Teal500,
-                                    contentColor = Slate50
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
                                 )
                             ) {
                                 Text(
@@ -842,14 +838,14 @@ fun SettingsScreen(
                     text = "Developer Diagnostics",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Slate50
+                    color = MaterialTheme.colorScheme.onBackground
                 )
 
                 GlassyCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(
                             text = "Access hidden telemetry, synchronization timelines, database logs and system metrics.",
-                            color = Slate400,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall
                         )
 
@@ -864,19 +860,19 @@ fun SettingsScreen(
                                     text = "Auto-Lock Environment",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Slate50
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
                                     text = "${autoLockTimeoutMinutes} min idle",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Teal300,
+                                    color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
                                 text = "Locks preferences & developer tools automatically when not in use.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate400
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -892,10 +888,10 @@ fun SettingsScreen(
                                         },
                                         label = { Text("${minutes}m") },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = Teal500.copy(alpha = 0.25f),
-                                            selectedLabelColor = Teal300,
-                                            containerColor = Slate800,
-                                            labelColor = Slate300
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     )
                                 }
@@ -909,8 +905,8 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Teal500,
-                                contentColor = Slate50
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onBackground
                             )
                         ) {
                             Text("Open Developer Tools", fontWeight = FontWeight.Bold)
@@ -923,9 +919,9 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = Amber500
+                                contentColor = AllSetTheme.colors.warning
                             ),
-                            border = BorderStroke(1.dp, Amber500.copy(alpha = 0.4f))
+                            border = BorderStroke(1.dp, AllSetTheme.colors.warning.copy(alpha = 0.4f))
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(8.dp))
@@ -962,10 +958,10 @@ fun SettingsScreen(
     if (showDeveloperPinDialog) {
         AlertDialog(
             onDismissRequest = { showDeveloperPinDialog = false },
-            title = { Text("Developer Access", color = Slate50) },
+            title = { Text("Developer Access", color = MaterialTheme.colorScheme.onBackground) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter developer PIN to access diagnostic tools:", color = Slate300)
+                    Text("Enter developer PIN to access diagnostic tools:", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(
                         value = developerPinInput,
                         onValueChange = { developerPinInput = it },
@@ -990,28 +986,28 @@ fun SettingsScreen(
                             Toast.makeText(context, "Incorrect PIN", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Teal500)
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
                     Text("Unlock")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeveloperPinDialog = false }) {
-                    Text("Cancel", color = Slate400)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            containerColor = Slate900
+            containerColor = MaterialTheme.colorScheme.surface
         )
     }
 
     if (showSignOutDialog) {
         AlertDialog(
             onDismissRequest = { showSignOutDialog = false },
-            title = { Text("Sign Out", color = Slate50) },
+            title = { Text("Sign Out", color = MaterialTheme.colorScheme.onBackground) },
             text = {
                 Text(
                     "Sign out of your AllSet CRM account? Background Supabase sync will pause until you sign in again.",
-                    color = Slate300
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
@@ -1027,10 +1023,10 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSignOutDialog = false }) {
-                    Text("Cancel", color = Slate400)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            containerColor = Slate900
+            containerColor = MaterialTheme.colorScheme.surface
         )
     }
 

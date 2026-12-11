@@ -55,6 +55,16 @@ class CallVaultApp : Application() {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
 
+            val postCallChannel = NotificationChannel(
+                POST_CALL_NOTIFICATION_CHANNEL_ID,
+                "Post-Call CRM Wrap-Up",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Prompts reps to log call outcome, notes, and CRM lead updates after calls end."
+                setShowBadge(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+
             // Safe migration: remove legacy noisy notification channel if it exists
             try {
                 manager.deleteNotificationChannel(LEGACY_CALLS_NOTIFICATION_CHANNEL_ID)
@@ -66,6 +76,7 @@ class CallVaultApp : Application() {
             manager.createNotificationChannel(reminderChannel)
             manager.createNotificationChannel(callsChannel)
             manager.createNotificationChannel(missedCallsChannel)
+            manager.createNotificationChannel(postCallChannel)
             DeveloperLogger.info("NOTIFICATION_CHANNEL", "Configured silent incoming call notification channel $CALLS_NOTIFICATION_CHANNEL_ID")
         }
     }
@@ -75,5 +86,6 @@ class CallVaultApp : Application() {
         const val CALLS_NOTIFICATION_CHANNEL_ID = "callog_incoming_calls_v2"
         const val LEGACY_CALLS_NOTIFICATION_CHANNEL_ID = "callog_incoming_calls"
         const val MISSED_CALLS_NOTIFICATION_CHANNEL_ID = "callog_missed_calls"
+        const val POST_CALL_NOTIFICATION_CHANNEL_ID = "callog_post_call_crm"
     }
 }

@@ -1,5 +1,6 @@
 package com.example.callog.domain.coordinator
 
+import com.example.callog.data.provider.ManualRingtoneOverrideStore
 import com.example.callog.domain.model.ContactOperationResult
 import com.example.callog.domain.repository.ContactRingtoneRepository
 import kotlinx.coroutines.CancellationException
@@ -16,8 +17,10 @@ import javax.inject.Singleton
 
 @Singleton
 class ContactRingtoneCoordinator @Inject constructor(
-    private val repository: ContactRingtoneRepository
+    private val repository: ContactRingtoneRepository,
+    private val manualOverrideStore: ManualRingtoneOverrideStore
 ) {
+    constructor(repository: ContactRingtoneRepository) : this(repository, ManualRingtoneOverrideStore())
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO
     private val contactMutexes = ConcurrentHashMap<String, Mutex>()
     private val operationTokenGenerator = AtomicLong(0L)
@@ -49,9 +52,67 @@ class ContactRingtoneCoordinator @Inject constructor(
         stored to title
     }
 
+    suspend fun findContactIdByPhone(phoneNumber: String): String? = withContext(dispatcher) {
+        repository.findContactIdByPhone(phoneNumber)
+    }
+
+    suspend fun resolveRingtoneTitle(uriString: String?): String = withContext(dispatcher) {
+        repository.resolveRingtoneTitle(uriString)
+    }
+
+    /**
+     * Batch-loads all contacts with non-empty custom ringtones and resolves their display titles.
+     * Returns map of androidContactId -> (ringtoneUri, displayTitle).
+     */
+    suspend fun getAllCustomRingtones(): Map<String, Pair<String, String>> = withContext(dispatcher) {
+        val rawMap = repository.queryAllCustomRingtones()
+        rawMap.mapValues { (_, uri) ->
+            uri to repository.resolveRingtoneTitle(uri)
+        }
+    }
+
+    /**
+     * Ensures an Android contact exists for the given CRM contact/phone (creating one in the
+     * Callog CRM account if missing), assigns the custom ringtone, and records a manual override
+     * so background lead-status syncs will not overwrite it.
+     */
+    suspend fun assignRingtoneForContactOrPhone(
+        existingContactId: String?,
+        displayName: String,
+        phoneNumbers: List<String>,
+        ringtoneUriString: String
+    ): ContactOperationResult = withContext(dispatcher) {
+        var resolvedId = existingContactId?.takeIf { it.isNotBlank() }
+
+        if (resolvedId == null) {
+            for (phone in phoneNumbers) {
+                if (phone.isBlank()) continue
+                val found = repository.findContactIdByPhone(phone)
+                if (!found.isNullOrBlank()) {
+                    resolvedId = found
+                    break
+                }
+            }
+        }
+
+        if (resolvedId == null) {
+            val primaryPhone = phoneNumbers.firstOrNull { it.isNotBlank() }
+                ?: return@withContext ContactOperationResult.Error(
+                    "No phone number available to save a custom contact ringtone."
+                )
+            when (val ensured = repository.ensureContactExistsForPhone(displayName, primaryPhone)) {
+                is ContactOperationResult.Success -> resolvedId = ensured.contactId
+                else -> return@withContext ensured
+            }
+        }
+
+        assignRingtone(resolvedId, ringtoneUriString, phoneNumbers)
+    }
+
     suspend fun assignRingtone(
         contactId: String,
-        ringtoneUriString: String
+        ringtoneUriString: String,
+        phoneNumbers: Collection<String> = emptyList()
     ): ContactOperationResult = withContext(dispatcher) {
         val opToken = operationTokenGenerator.incrementAndGet()
         latestContactOperationTokens[contactId] = opToken
@@ -105,6 +166,8 @@ class ContactRingtoneCoordinator @Inject constructor(
                     )
                 }
 
+                manualOverrideStore.markManualOverride(contactId, phoneNumbers)
+
                 ContactOperationResult.Success(
                     contactId = contactId,
                     ringtoneUri = preparedUri,
@@ -126,7 +189,8 @@ class ContactRingtoneCoordinator @Inject constructor(
     }
 
     suspend fun resetToDefault(
-        contactId: String
+        contactId: String,
+        phoneNumbers: Collection<String> = emptyList()
     ): ContactOperationResult = withContext(dispatcher) {
         val opToken = operationTokenGenerator.incrementAndGet()
         latestContactOperationTokens[contactId] = opToken
@@ -159,6 +223,8 @@ class ContactRingtoneCoordinator @Inject constructor(
                         actualUri = storedUri
                     )
                 }
+
+                manualOverrideStore.clearManualOverride(contactId, phoneNumbers)
 
                 ContactOperationResult.Success(
                     contactId = contactId,

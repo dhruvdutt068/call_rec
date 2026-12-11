@@ -1,8 +1,15 @@
 package com.example.callog.presentation.screens.contacts
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.media.RingtoneManager
 import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -36,11 +43,19 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.example.callog.domain.model.LeadPriority
 import com.example.callog.domain.model.LeadStatus
 import com.example.callog.presentation.components.ContactAvatar
+import com.example.callog.presentation.components.CrmFieldChange
+import com.example.callog.presentation.components.CrmUpdateConfirmationDialog
+import com.example.callog.presentation.components.CustomRingtoneCard
 import com.example.callog.presentation.components.ExpressiveEmptyState
 import com.example.callog.presentation.components.ExpressiveLoadingView
 import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.components.LeadStatusPill
+import com.example.callog.presentation.components.LocalLeadDraft
+import com.example.callog.presentation.components.PendingCrmUpdate
 import com.example.callog.presentation.components.PriorityPill
+import com.example.callog.presentation.components.UnsavedChangesActionBar
+import com.example.callog.presentation.components.UnsavedChangesLeaveDialog
+import com.example.callog.presentation.components.buildLocalLeadDraftChanges
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
 import com.example.callog.presentation.viewmodel.ContactDetailUiState
@@ -66,6 +81,56 @@ fun ContactDetailsScreen(
     val context = LocalContext.current
     val uiState by detailsViewModel.uiState.collectAsState()
     val crmLookups by detailsViewModel.crmLookups.collectAsState()
+    val ringtoneState by detailsViewModel.ringtoneState.collectAsState()
+
+    var pendingRingtoneAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val writeContactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingRingtoneAction?.invoke()
+        } else {
+            Toast.makeText(
+                context,
+                "WRITE_CONTACTS permission is required to save custom contact ringtones.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        pendingRingtoneAction = null
+    }
+
+    fun applyContactRingtone(uriString: String?) {
+        if (uriString != null) {
+            detailsViewModel.assignCustomRingtone(uriString) {
+                pendingRingtoneAction = { applyContactRingtone(uriString) }
+                writeContactsPermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+            }
+        } else {
+            detailsViewModel.resetCustomRingtone {
+                pendingRingtoneAction = { applyContactRingtone(null) }
+                writeContactsPermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+            }
+        }
+    }
+
+    val systemRingtonePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val pickedUri: Uri? = result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            applyContactRingtone(pickedUri?.toString())
+        }
+    }
+
+    val audioFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            applyContactRingtone(uri.toString())
+        }
+    }
 
     var showEditNotesDialog by remember { mutableStateOf(false) }
     var notesInput by remember { mutableStateOf("") }
@@ -76,11 +141,41 @@ fun ContactDetailsScreen(
 
     var showFollowUpDialog by remember { mutableStateOf(false) }
 
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
+    var hasUnsavedMasterDraft by remember { mutableStateOf(false) }
+    var hasUnsavedLocalDraft by remember { mutableStateOf(false) }
+    var showUnsavedLeaveDialog by remember { mutableStateOf(false) }
+    val hasAnyUnsavedDraft = hasUnsavedMasterDraft || hasUnsavedLocalDraft
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        detailsViewModel.updateFeedback.collect { feedback ->
+            snackbarHostState.showSnackbar(
+                message = feedback.message,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+
+    val handleBackNavigation: () -> Unit = {
+        if (hasAnyUnsavedDraft) {
+            showUnsavedLeaveDialog = true
+        } else {
+            onBackClick()
+        }
+    }
+
+    BackHandler(enabled = hasAnyUnsavedDraft) {
+        showUnsavedLeaveDialog = true
+    }
+
     LaunchedEffect(contactId) {
         detailsViewModel.loadContact(contactId)
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -113,7 +208,7 @@ fun ContactDetailsScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onBackClick,
+                        onClick = handleBackNavigation,
                         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
                         Icon(
@@ -340,19 +435,44 @@ fun ContactDetailsScreen(
                         }
                     }
 
+                    // 1.5. Custom Contact Ringtone Card
+                    item {
+                        CustomRingtoneCard(
+                            ringtoneTitle = ringtoneState.ringtoneTitle,
+                            ringtoneUri = ringtoneState.ringtoneUri,
+                            hasCustomRingtone = ringtoneState.hasCustomRingtone,
+                            isLinkedToDeviceContact = ringtoneState.isLinkedToDeviceContact,
+                            canAssign = primaryPhone.isNotBlank(),
+                            isBusy = ringtoneState.isBusy,
+                            onPickSystemRingtone = {
+                                val existingUri = ringtoneState.ringtoneUri?.let { Uri.parse(it) }
+                                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri)
+                                }
+                                systemRingtonePicker.launch(intent)
+                            },
+                            onPickAudioFile = {
+                                audioFilePicker.launch(arrayOf("audio/*"))
+                            },
+                            onResetDefault = {
+                                applyContactRingtone(null)
+                            }
+                        )
+                    }
+
                     // 2. Enterprise `leads_master` 360° CRM Section
                     item {
                         LeadMasterProfileSection(
                             profile = masterProfile,
                             lookups = crmLookups,
+                            contactName = contact.name,
+                            contactPhone = primaryPhone,
                             onConvertToLead = { detailsViewModel.convertContactToCrmLead() },
-                            onStageSelected = { detailsViewModel.updateMasterStage(it) },
-                            onStatusSelected = { detailsViewModel.updateMasterStatus(it) },
+                            onApplyLeadDraft = { detailsViewModel.applyMasterLeadDraft(it) },
                             onOwnersUpdated = { pre, sales -> detailsViewModel.updateMasterOwners(pre, sales) },
-                            onNextActionSelected = { detailsViewModel.updateMasterNextAction(it, null) },
-                            onMilestonesUpdated = { req, opts, visitAt, visitStatus ->
-                                detailsViewModel.updateMasterMilestones(req, opts, visitAt, visitStatus)
-                            },
                             onSaveRequirement = { loc, bhk, minL, maxL, pos, reqNotes ->
                                 detailsViewModel.saveMasterRequirement(loc, bhk, minL, maxL, pos, reqNotes)
                             },
@@ -365,7 +485,8 @@ fun ContactDetailsScreen(
                             onOpenScheduleMeeting = {
                                 val target = masterProfile?.lead?.id?.let { "LM_$it" } ?: contactId
                                 onScheduleMeetingClick(target)
-                            }
+                            },
+                            onUnsavedChangesChanged = { hasUnsavedMasterDraft = it }
                         )
                     }
 
@@ -373,6 +494,19 @@ fun ContactDetailsScreen(
                     //    (avoids duplicate status/notes cards and replaces the cramped 6-way segmented control with clean scrollable chips)
                     if (masterProfile == null && person != null) {
                         item {
+                            var localDraft by remember(lead?.status, lead?.priority) {
+                                mutableStateOf(LocalLeadDraft.fromLead(lead))
+                            }
+                            val localDraftChanges = remember(lead, localDraft) {
+                                buildLocalLeadDraftChanges(lead, localDraft)
+                            }
+                            LaunchedEffect(localDraftChanges.isNotEmpty()) {
+                                hasUnsavedLocalDraft = localDraftChanges.isNotEmpty()
+                            }
+                            DisposableEffect(Unit) {
+                                onDispose { hasUnsavedLocalDraft = false }
+                            }
+
                             GlassyCard {
                                 Column(
                                     modifier = Modifier
@@ -393,7 +527,7 @@ fun ContactDetailsScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        LeadStatusPill(status = lead?.status ?: LeadStatus.NEW)
+                                        LeadStatusPill(status = localDraft.status)
                                     }
 
                                     Row(
@@ -403,10 +537,10 @@ fun ContactDetailsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         LeadStatus.entries.forEach { status ->
-                                            val selected = (lead?.status ?: LeadStatus.NEW) == status
+                                            val selected = localDraft.status == status
                                             FilterChip(
                                                 selected = selected,
-                                                onClick = { detailsViewModel.updateLeadStatus(status) },
+                                                onClick = { localDraft = localDraft.copy(status = status) },
                                                 label = {
                                                     Text(
                                                         text = status.name.lowercase().replaceFirstChar { it.uppercase() },
@@ -431,7 +565,7 @@ fun ContactDetailsScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        PriorityPill(priority = lead?.priority?.name ?: "Medium")
+                                        PriorityPill(priority = localDraft.priority.name)
                                     }
 
                                     Row(
@@ -441,10 +575,10 @@ fun ContactDetailsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         LeadPriority.entries.forEach { priority ->
-                                            val selected = (lead?.priority ?: LeadPriority.MEDIUM) == priority
+                                            val selected = localDraft.priority == priority
                                             FilterChip(
                                                 selected = selected,
-                                                onClick = { detailsViewModel.updateLeadPriority(priority) },
+                                                onClick = { localDraft = localDraft.copy(priority = priority) },
                                                 label = {
                                                     Text(
                                                         text = priority.name.lowercase().replaceFirstChar { it.uppercase() },
@@ -455,6 +589,20 @@ fun ContactDetailsScreen(
                                             )
                                         }
                                     }
+
+                                    UnsavedChangesActionBar(
+                                        changeCount = localDraftChanges.size,
+                                        onDiscard = { localDraft = LocalLeadDraft.fromLead(lead) },
+                                        onUpdateClick = {
+                                            pendingConfirmation = PendingCrmUpdate(
+                                                title = "Confirm Lead Update",
+                                                description = "Review the changes below before updating lead details.",
+                                                changes = localDraftChanges,
+                                                confirmButtonLabel = "Confirm Update",
+                                                onConfirm = { detailsViewModel.applyLocalLeadDraft(localDraft) }
+                                            )
+                                        }
+                                    )
 
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
@@ -805,8 +953,23 @@ fun ContactDetailsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        detailsViewModel.updateLeadNotes(notesInput)
-                        showEditNotesDialog = false
+                        val currentLead = (uiState as? ContactDetailUiState.Success)?.lead
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm Notes Update",
+                            description = "Review the updated local notes before saving.",
+                            changes = listOf(
+                                CrmFieldChange(
+                                    label = "Local Notes",
+                                    oldValue = currentLead?.notes?.ifBlank { "None" } ?: "None",
+                                    newValue = notesInput.trim().ifBlank { "None" }
+                                )
+                            ),
+                            confirmButtonLabel = "Confirm Save",
+                            onConfirm = {
+                                detailsViewModel.updateLeadNotes(notesInput.trim())
+                                showEditNotesDialog = false
+                            }
+                        )
                     },
                     shape = CallogShapes.interactive
                 ) { Text("Save Notes") }
@@ -860,8 +1023,28 @@ fun ContactDetailsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        detailsViewModel.updateLeadFeedback(feedbackInput, feedbackRatingInput)
-                        showFeedbackDialog = false
+                        val currentLead = (uiState as? ContactDetailUiState.Success)?.lead
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm Client Feedback",
+                            description = "Review client rating and feedback before saving to CRM.",
+                            changes = listOf(
+                                CrmFieldChange(
+                                    label = "Rating",
+                                    oldValue = currentLead?.feedbackRating?.let { "$it/5" } ?: "Not rated",
+                                    newValue = "$feedbackRatingInput/5"
+                                ),
+                                CrmFieldChange(
+                                    label = "Feedback",
+                                    oldValue = currentLead?.feedback?.ifBlank { "None" } ?: "None",
+                                    newValue = feedbackInput.trim().ifBlank { "None" }
+                                )
+                            ),
+                            confirmButtonLabel = "Confirm Submit",
+                            onConfirm = {
+                                detailsViewModel.updateLeadFeedback(feedbackInput.trim(), feedbackRatingInput)
+                                showFeedbackDialog = false
+                            }
+                        )
                     },
                     shape = CallogShapes.interactive
                 ) { Text("Submit", fontWeight = FontWeight.Bold) }
@@ -877,6 +1060,27 @@ fun ContactDetailsScreen(
     }
 
     if (showFollowUpDialog) {
+        val currentLead = (uiState as? ContactDetailUiState.Success)?.lead
+        val oldFollowUp = currentLead?.nextFollowUpAt?.let {
+            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(it))
+        } ?: "Not scheduled"
+        val requestFollowUpConfirm: (String, Long?) -> Unit = { label, millis ->
+            val newText = millis?.let {
+                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(it))
+            } ?: "Cleared (Not scheduled)"
+            pendingConfirmation = PendingCrmUpdate(
+                title = "Confirm Follow-Up Update",
+                description = "Confirm scheduling follow-up ($label).",
+                changes = listOf(
+                    CrmFieldChange("Next Follow-Up", oldValue = oldFollowUp, newValue = newText)
+                ),
+                confirmButtonLabel = "Confirm Update",
+                onConfirm = {
+                    detailsViewModel.updateLeadFollowUp(millis)
+                    showFollowUpDialog = false
+                }
+            )
+        }
         AlertDialog(
             onDismissRequest = { showFollowUpDialog = false },
             title = { Text("Schedule Follow-Up", style = CallogTypography.sectionTitle) },
@@ -885,32 +1089,28 @@ fun ContactDetailsScreen(
                     Text("Quick follow-up presets:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FilledTonalButton(
                         onClick = {
-                            detailsViewModel.updateLeadFollowUp(System.currentTimeMillis() + 24 * 60 * 60 * 1000L)
-                            showFollowUpDialog = false
+                            requestFollowUpConfirm("Tomorrow", System.currentTimeMillis() + 24 * 60 * 60 * 1000L)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = CallogShapes.interactive
                     ) { Text("Tomorrow (+24 hours)") }
                     FilledTonalButton(
                         onClick = {
-                            detailsViewModel.updateLeadFollowUp(System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L)
-                            showFollowUpDialog = false
+                            requestFollowUpConfirm("In 3 Days", System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = CallogShapes.interactive
                     ) { Text("In 3 Days") }
                     FilledTonalButton(
                         onClick = {
-                            detailsViewModel.updateLeadFollowUp(System.currentTimeMillis() + 7 * 24 * 60 * 60 * 1000L)
-                            showFollowUpDialog = false
+                            requestFollowUpConfirm("Next Week", System.currentTimeMillis() + 7 * 24 * 60 * 60 * 1000L)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = CallogShapes.interactive
                     ) { Text("Next Week (+7 days)") }
                     OutlinedButton(
                         onClick = {
-                            detailsViewModel.updateLeadFollowUp(null)
-                            showFollowUpDialog = false
+                            requestFollowUpConfirm("Clear Follow-Up", null)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = CallogShapes.interactive,
@@ -925,6 +1125,22 @@ fun ContactDetailsScreen(
             shape = CallogShapes.dialog
         )
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
+
+    UnsavedChangesLeaveDialog(
+        visible = showUnsavedLeaveDialog,
+        onStay = { showUnsavedLeaveDialog = false },
+        onDiscardAndLeave = {
+            showUnsavedLeaveDialog = false
+            hasUnsavedMasterDraft = false
+            hasUnsavedLocalDraft = false
+            onBackClick()
+        }
+    )
 }
 
 @Composable

@@ -20,10 +20,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.callog.domain.model.LeadConsultationWithLead
+import com.example.callog.presentation.components.CrmFieldChange
+import com.example.callog.presentation.components.CrmUpdateConfirmationDialog
 import com.example.callog.presentation.components.ExpressiveEmptyState
 import com.example.callog.presentation.components.ExpressiveSegmentedButtonGroup
 import com.example.callog.presentation.components.ExpressiveSegmentedButtonItem
 import com.example.callog.presentation.components.GlassyCard
+import com.example.callog.presentation.components.PendingCrmUpdate
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
 import java.text.SimpleDateFormat
@@ -55,51 +58,27 @@ fun MeetingListScreen(
     onScheduleMeetingClick: () -> Unit,
     onMeetingClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    isEmbedded: Boolean = false,
+    onBackClick: (() -> Unit)? = null,
     viewModel: CallViewModel = hiltViewModel()
 ) {
     val consultations by viewModel.allLeadConsultations.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Meetings & Consultations",
-                        style = CallogTypography.sectionTitle,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                },
-                actions = {
-                    IconButton(onClick = onScheduleMeetingClick) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Schedule",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
+    LaunchedEffect(Unit) {
+        viewModel.crmUpdateFeedback.collect { feedback ->
+            snackbarHostState.showSnackbar(
+                message = feedback.message,
+                duration = SnackbarDuration.Short
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onScheduleMeetingClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = CallogShapes.cardShape
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Schedule Meeting")
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
+        }
+    }
+
+    val listContent: @Composable (PaddingValues) -> Unit = { innerPadding ->
         if (consultations.isEmpty()) {
             ExpressiveEmptyState(
                 title = "No Scheduled Consultations",
-                description = "Schedule client consultations and site meetings to sync them directly with Supabase lead_consultations.",
+                description = "Schedule client consultations and site visits to keep your sales calendar synced.",
                 icon = Icons.Default.Event,
                 actionLabel = "Schedule Meeting",
                 onActionClick = onScheduleMeetingClick,
@@ -114,7 +93,7 @@ fun MeetingListScreen(
                     .padding(innerPadding)
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp)
+                contentPadding = PaddingValues(top = 12.dp, bottom = AllSetSpacing.bottomBarClearance)
             ) {
                 items(consultations, key = { it.consultation.id }) { item ->
                     MeetingCard(
@@ -124,6 +103,33 @@ fun MeetingListScreen(
                 }
             }
         }
+    }
+
+    if (isEmbedded) {
+        listContent(PaddingValues(0.dp))
+    } else {
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                com.example.callog.presentation.components.AllSetTopBar(
+                    title = "Meetings & Consultations",
+                    onBackClick = onBackClick
+                )
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = onScheduleMeetingClick,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CallogShapes.cardShape
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Schedule Meeting")
+                }
+            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = MaterialTheme.colorScheme.background,
+            content = listContent
+        )
     }
 }
 
@@ -139,9 +145,7 @@ private fun MeetingCard(
         onClick = onClick
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -251,6 +255,7 @@ fun ScheduleMeetingScreen(
     var selectedConsultantId by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
     val displayDate = remember(selectedDateMillis) {
         SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()).format(Date(selectedDateMillis))
@@ -291,6 +296,7 @@ fun ScheduleMeetingScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -427,14 +433,33 @@ fun ScheduleMeetingScreen(
                 onClick = {
                     val targetLeadId = selectedLeadId ?: return@Button
                     val scheduledIso = buildConsultationIso(selectedDateMillis, selectedHour, selectedMinute)
-                    viewModel.scheduleCrmConsultation(
-                        leadId = targetLeadId,
-                        scheduledAtIso = scheduledIso,
-                        durationMinutes = duration.toIntOrNull() ?: 30,
-                        mode = mode,
-                        location = location.trim(),
-                        consultantId = selectedConsultantId,
-                        onDone = onMeetingScheduled
+                    val durationMins = duration.toIntOrNull() ?: 30
+                    val trimmedLocation = location.trim()
+                    val leadLabel = leadSummaries.find { it.lead.id == targetLeadId }?.lead?.leadName?.ifBlank { null }
+                        ?: "Lead #$targetLeadId"
+                    val consultantLabel = crmLookups.teamMembers.find { it.id == selectedConsultantId }?.name
+                    pendingConfirmation = PendingCrmUpdate(
+                        title = "Confirm Schedule Consultation",
+                        description = "Review consultation details before saving to CRM.",
+                        changes = buildList {
+                            add(CrmFieldChange("Linked Lead", newValue = leadLabel))
+                            add(CrmFieldChange("Mode", newValue = mode.replaceFirstChar { it.uppercase() }))
+                            add(CrmFieldChange("Date & Time", newValue = "$displayDate, $displayTime ($durationMins min)"))
+                            if (trimmedLocation.isNotBlank()) add(CrmFieldChange("Location / Link", newValue = trimmedLocation))
+                            if (!consultantLabel.isNullOrBlank()) add(CrmFieldChange("Consultant", newValue = consultantLabel))
+                        },
+                        confirmButtonLabel = "Confirm Schedule",
+                        onConfirm = {
+                            viewModel.scheduleCrmConsultation(
+                                leadId = targetLeadId,
+                                scheduledAtIso = scheduledIso,
+                                durationMinutes = durationMins,
+                                mode = mode,
+                                location = trimmedLocation,
+                                consultantId = selectedConsultantId,
+                                onDone = onMeetingScheduled
+                            )
+                        }
                     )
                 },
                 modifier = Modifier
@@ -453,6 +478,11 @@ fun ScheduleMeetingScreen(
             }
         }
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDateMillis)
@@ -506,6 +536,7 @@ fun MeetingDetailsScreen(
 
     var statusChoice by remember(item?.consultation?.id) { mutableStateOf(item?.consultation?.status ?: "scheduled") }
     var outcomeInput by remember(item?.consultation?.id) { mutableStateOf(item?.consultation?.outcome ?: "") }
+    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
     Scaffold(
         topBar = {
@@ -636,8 +667,45 @@ fun MeetingDetailsScreen(
 
                 Button(
                     onClick = {
-                        viewModel.updateCrmConsultationOutcome(meeting.id, statusChoice, outcomeInput.trim())
-                        onBackClick()
+                        val trimmedOutcome = outcomeInput.trim()
+                        val changes = buildList {
+                            if (statusChoice != meeting.status) {
+                                add(
+                                    CrmFieldChange(
+                                        label = "Status",
+                                        oldValue = meeting.status.replace("_", " ").replaceFirstChar { it.uppercase() },
+                                        newValue = statusChoice.replace("_", " ").replaceFirstChar { it.uppercase() }
+                                    )
+                                )
+                            }
+                            if (trimmedOutcome != meeting.outcome.trim()) {
+                                add(
+                                    CrmFieldChange(
+                                        label = "Outcome / Feedback",
+                                        oldValue = meeting.outcome.ifBlank { "None" },
+                                        newValue = trimmedOutcome.ifBlank { "None" }
+                                    )
+                                )
+                            }
+                            if (isEmpty()) {
+                                add(
+                                    CrmFieldChange(
+                                        label = "Status",
+                                        newValue = statusChoice.replace("_", " ").replaceFirstChar { it.uppercase() }
+                                    )
+                                )
+                            }
+                        }
+                        pendingConfirmation = PendingCrmUpdate(
+                            title = "Confirm Consultation Update",
+                            description = "Review consultation status and outcome before saving to CRM.",
+                            changes = changes,
+                            confirmButtonLabel = "Confirm Save",
+                            onConfirm = {
+                                viewModel.updateCrmConsultationOutcome(meeting.id, statusChoice, trimmedOutcome)
+                                onBackClick()
+                            }
+                        )
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -653,4 +721,9 @@ fun MeetingDetailsScreen(
             }
         }
     }
+
+    CrmUpdateConfirmationDialog(
+        pending = pendingConfirmation,
+        onDismiss = { pendingConfirmation = null }
+    )
 }

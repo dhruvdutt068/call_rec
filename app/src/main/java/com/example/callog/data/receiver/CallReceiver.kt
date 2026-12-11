@@ -15,6 +15,7 @@ import com.example.callog.data.worker.SyncWorker
 import com.example.callog.domain.call.CallDirection
 import com.example.callog.domain.call.CallState
 import com.example.callog.domain.service.CallSessionManager
+import com.example.callog.domain.service.PostCallTriggerCoordinator
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -33,6 +34,9 @@ class CallReceiver : BroadcastReceiver() {
     @Inject
     lateinit var callSessionManager: CallSessionManager
 
+    @Inject
+    lateinit var postCallTriggerCoordinator: PostCallTriggerCoordinator
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
             val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
@@ -42,6 +46,7 @@ class CallReceiver : BroadcastReceiver() {
 
             when (state) {
                 TelephonyManager.EXTRA_STATE_RINGING -> {
+                    postCallTriggerCoordinator.onCallActivityObserved()
                     callSessionManager.onTelephonyCallStateChanged(
                         state = CallState.RINGING,
                         number = incomingNumber,
@@ -49,6 +54,7 @@ class CallReceiver : BroadcastReceiver() {
                     )
                 }
                 TelephonyManager.EXTRA_STATE_OFFHOOK -> {
+                    postCallTriggerCoordinator.onCallActivityObserved()
                     callSessionManager.onTelephonyCallStateChanged(
                         state = CallState.ACTIVE,
                         number = incomingNumber,
@@ -61,6 +67,7 @@ class CallReceiver : BroadcastReceiver() {
                         number = incomingNumber,
                         direction = CallDirection.UNKNOWN
                     )
+                    postCallTriggerCoordinator.onNativeCallIdleDetected(incomingNumber)
                     Log.d(TAG, "Call ended (IDLE state). Triggering background sync with 5 seconds delay.")
                     DeveloperLogger.info("CALL_RECEIVER_POST_CALL", "Post-call IDLE detected: Enqueuing SyncWorker.")
                     triggerBackgroundSync(context)

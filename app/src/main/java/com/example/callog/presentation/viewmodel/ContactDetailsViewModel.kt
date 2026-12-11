@@ -1,20 +1,30 @@
 package com.example.callog.presentation.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.callog.core.utils.PhoneNumberNormalizer
 import com.example.callog.data.provider.ContactDto
+import com.example.callog.domain.coordinator.ContactRingtoneCoordinator
 import com.example.callog.domain.model.*
 import com.example.callog.domain.repository.CallRepository
+import com.example.callog.domain.repository.DeviceContactsRepository
 import com.example.callog.domain.repository.FirestoreRepository
 import com.example.callog.domain.repository.LeadMasterRepository
 import com.example.callog.domain.repository.LeadRepository
 import com.example.callog.domain.repository.PersonRepository
+import com.example.callog.domain.repository.RingtoneRepository
+import com.example.callog.presentation.components.CrmUpdateFeedback
+import com.example.callog.presentation.components.LeadMasterDraft
+import com.example.callog.presentation.components.LocalLeadDraft
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -37,6 +47,15 @@ sealed interface ContactDetailUiState {
     data class Error(val message: String) : ContactDetailUiState
 }
 
+data class ContactRingtoneUiState(
+    val linkedAndroidContactId: String? = null,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String = "System Default",
+    val hasCustomRingtone: Boolean = false,
+    val isLinkedToDeviceContact: Boolean = false,
+    val isBusy: Boolean = false
+)
+
 /**
  * ViewModel for Contact & Lead Details screen.
  * Resolves canonical Person identity and links directly to enterprise `leads_master`
@@ -48,11 +67,20 @@ class ContactDetailsViewModel @Inject constructor(
     private val personRepository: PersonRepository,
     private val leadRepository: LeadRepository,
     private val leadMasterRepository: LeadMasterRepository,
-    private val firestoreRepository: FirestoreRepository
+    private val firestoreRepository: FirestoreRepository,
+    private val contactRingtoneCoordinator: ContactRingtoneCoordinator,
+    private val ringtoneRepository: RingtoneRepository,
+    private val deviceContactsRepository: DeviceContactsRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<ContactDetailUiState>(ContactDetailUiState.Loading)
     val uiState: StateFlow<ContactDetailUiState> = _uiState.asStateFlow()
+
+    private val _ringtoneState = MutableStateFlow(ContactRingtoneUiState())
+    val ringtoneState: StateFlow<ContactRingtoneUiState> = _ringtoneState.asStateFlow()
+
+    private val _updateFeedback = MutableSharedFlow<CrmUpdateFeedback>(extraBufferCapacity = 4)
+    val updateFeedback: SharedFlow<CrmUpdateFeedback> = _updateFeedback.asSharedFlow()
 
     val crmLookups: StateFlow<CrmLookups> = leadMasterRepository.observeLookups()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CrmLookups())
@@ -64,6 +92,7 @@ class ContactDetailsViewModel @Inject constructor(
     fun loadContact(contactId: String) {
         viewModelScope.launch {
             _uiState.value = ContactDetailUiState.Loading
+            _ringtoneState.value = ContactRingtoneUiState()
             leadMasterObserverJob?.cancel()
             currentLeadMasterId = null
             currentPersonId = null
@@ -126,6 +155,7 @@ class ContactDetailsViewModel @Inject constructor(
                         lastFeedbackRating = legacyLead?.feedbackRating,
                         feedbackNotes = legacyLead?.feedback ?: legacyLead?.notes
                     )
+                    refreshRingtoneState(dto, person)
                     if (directLeadMaster.isLocalOnly && directLeadMaster.normalizedMobile.isNotBlank()) {
                         observeLeadMasterByPhone(directLeadMaster.normalizedMobile)
                     } else {
@@ -170,6 +200,7 @@ class ContactDetailsViewModel @Inject constructor(
                         lastFeedbackRating = lead?.feedbackRating,
                         feedbackNotes = lead?.feedback ?: lead?.notes
                     )
+                    refreshRingtoneState(dto, person)
 
                     val resolvedMaster = phoneList.firstNotNullOfOrNull { leadMasterRepository.findLeadByPhone(it) }
                     if (resolvedMaster != null && !resolvedMaster.isLocalOnly) {
@@ -202,6 +233,7 @@ class ContactDetailsViewModel @Inject constructor(
                             contact = dto,
                             interactionHistory = matchedLogs
                         )
+                        refreshRingtoneState(dto, null)
                         observeLeadMaster(masterByPhone.id)
                     } else {
                         val contacts = callRepository.getContacts()
@@ -223,6 +255,7 @@ class ContactDetailsViewModel @Inject constructor(
                                 contact = dto,
                                 interactionHistory = matchedLogs
                             )
+                            refreshRingtoneState(dto, null)
                             observeLeadMasterByPhone(lookupTarget)
                         } else if (contact == null) {
                             _uiState.value = ContactDetailUiState.Error("Contact not found.")
@@ -236,6 +269,7 @@ class ContactDetailsViewModel @Inject constructor(
                                 contact = contact,
                                 interactionHistory = matchedLogs
                             )
+                            refreshRingtoneState(contact, null)
                             contact.phoneNumbers.firstOrNull()?.let { observeLeadMasterByPhone(it) }
                         }
                     }
@@ -296,12 +330,68 @@ class ContactDetailsViewModel @Inject constructor(
                 rawPhone = phone,
                 sourceName = sourceName
             )
-            res.getOrNull()?.let { created ->
+            res.onSuccess { created ->
                 if (created.isLocalOnly && created.normalizedMobile.isNotBlank()) {
                     observeLeadMasterByPhone(created.normalizedMobile)
                 } else {
                     observeLeadMaster(created.id)
                 }
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Contact converted to CRM lead"))
+            }.onFailure { err ->
+                _updateFeedback.tryEmit(
+                    CrmUpdateFeedback(err.message ?: "Failed to convert contact to CRM lead", isError = true)
+                )
+            }
+        }
+    }
+
+    fun applyMasterLeadDraft(draft: LeadMasterDraft) {
+        val leadId = currentLeadMasterId ?: return
+        val currentLead = (_uiState.value as? ContactDetailUiState.Success)?.leadMasterProfile?.lead ?: return
+        viewModelScope.launch {
+            var updatedCount = 0
+            var firstError: String? = null
+
+            if (draft.stageId != null && draft.stageId != currentLead.fkLeadStage) {
+                val res = leadMasterRepository.updateLeadStage(leadId, draft.stageId)
+                if (res.isSuccess) updatedCount++ else firstError = firstError ?: res.exceptionOrNull()?.message
+            }
+
+            if (draft.statusId != null && draft.statusId != currentLead.fkLeadStatus) {
+                val res = leadMasterRepository.updateLeadStatus(leadId, draft.statusId)
+                if (res.isSuccess) updatedCount++ else firstError = firstError ?: res.exceptionOrNull()?.message
+            }
+
+            if (draft.nextActionId != currentLead.fkNextAction) {
+                val res = leadMasterRepository.updateLeadNextAction(leadId, draft.nextActionId, null)
+                if (res.isSuccess) updatedCount++ else firstError = firstError ?: res.exceptionOrNull()?.message
+            }
+
+            val reqChanged = draft.requirementCaptured != (currentLead.requirementCaptured == true)
+            val optsChanged = draft.optionsShared != (currentLead.optionsShared == true)
+            val visitChanged = draft.visitStatus != (currentLead.visitStatus == true)
+            if (reqChanged || optsChanged || visitChanged) {
+                val res = leadMasterRepository.updateLeadMilestones(
+                    leadId = leadId,
+                    requirementCaptured = draft.requirementCaptured,
+                    optionsShared = draft.optionsShared,
+                    visitScheduledAtIso = currentLead.visitScheduledAt,
+                    visitStatus = draft.visitStatus
+                )
+                if (res.isSuccess) {
+                    if (reqChanged) updatedCount++
+                    if (optsChanged) updatedCount++
+                    if (visitChanged) updatedCount++
+                } else {
+                    firstError = firstError ?: res.exceptionOrNull()?.message
+                }
+            }
+
+            if (firstError != null) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Update failed: $firstError", isError = true))
+            } else if (updatedCount > 0) {
+                val msg = if (updatedCount == 1) "Lead detail updated" else "Updated $updatedCount lead details"
+                _updateFeedback.tryEmit(CrmUpdateFeedback(msg))
             }
         }
     }
@@ -309,28 +399,48 @@ class ContactDetailsViewModel @Inject constructor(
     fun updateMasterStage(stageId: Long) {
         val leadId = currentLeadMasterId ?: return
         viewModelScope.launch {
-            leadMasterRepository.updateLeadStage(leadId, stageId)
+            val res = leadMasterRepository.updateLeadStage(leadId, stageId)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Pipeline stage updated"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update stage", isError = true))
+            }
         }
     }
 
     fun updateMasterStatus(statusId: Long) {
         val leadId = currentLeadMasterId ?: return
         viewModelScope.launch {
-            leadMasterRepository.updateLeadStatus(leadId, statusId)
+            val res = leadMasterRepository.updateLeadStatus(leadId, statusId)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("CRM status updated"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update status", isError = true))
+            }
         }
     }
 
     fun updateMasterOwners(presalesOwnerId: String?, salesOwnerId: String?) {
         val leadId = currentLeadMasterId ?: return
         viewModelScope.launch {
-            leadMasterRepository.updateLeadOwners(leadId, presalesOwnerId, salesOwnerId)
+            val res = leadMasterRepository.updateLeadOwners(leadId, presalesOwnerId, salesOwnerId)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Lead owners updated"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update owners", isError = true))
+            }
         }
     }
 
     fun updateMasterNextAction(nextActionId: Long?, nextActionAtIso: String?) {
         val leadId = currentLeadMasterId ?: return
         viewModelScope.launch {
-            leadMasterRepository.updateLeadNextAction(leadId, nextActionId, nextActionAtIso)
+            val res = leadMasterRepository.updateLeadNextAction(leadId, nextActionId, nextActionAtIso)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Next action updated"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update next action", isError = true))
+            }
         }
     }
 
@@ -342,13 +452,18 @@ class ContactDetailsViewModel @Inject constructor(
     ) {
         val leadId = currentLeadMasterId ?: return
         viewModelScope.launch {
-            leadMasterRepository.updateLeadMilestones(
+            val res = leadMasterRepository.updateLeadMilestones(
                 leadId = leadId,
                 requirementCaptured = requirementCaptured,
                 optionsShared = optionsShared,
                 visitScheduledAtIso = visitScheduledAtIso,
                 visitStatus = visitStatus
             )
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Qualification milestones updated"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update milestones", isError = true))
+            }
         }
     }
 
@@ -357,7 +472,12 @@ class ContactDetailsViewModel @Inject constructor(
         if (noteText.isBlank()) return
         viewModelScope.launch {
             val author = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
-            leadMasterRepository.addNote(leadId, noteText, author)
+            val res = leadMasterRepository.addNote(leadId, noteText, author)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("CRM note saved"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to save note", isError = true))
+            }
         }
     }
 
@@ -365,14 +485,24 @@ class ContactDetailsViewModel @Inject constructor(
         val leadId = currentLeadMasterId ?: return
         if (title.isBlank()) return
         viewModelScope.launch {
-            leadMasterRepository.createTask(leadId, title, taskType, dueAtIso, assigneeId)
+            val res = leadMasterRepository.createTask(leadId, title, taskType, dueAtIso, assigneeId)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Lead task created"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to create task", isError = true))
+            }
         }
     }
 
     fun toggleMasterTask(taskId: Long, completed: Boolean, outcome: String = "") {
         viewModelScope.launch {
             val rep = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
-            leadMasterRepository.toggleTaskCompletion(taskId, completed, outcome, rep)
+            val res = leadMasterRepository.toggleTaskCompletion(taskId, completed, outcome, rep)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(if (completed) "Task marked completed" else "Task reopened"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update task", isError = true))
+            }
         }
     }
 
@@ -386,7 +516,7 @@ class ContactDetailsViewModel @Inject constructor(
         val leadId = currentLeadMasterId ?: return
         viewModelScope.launch {
             val rep = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
-            leadMasterRepository.scheduleConsultation(
+            val res = leadMasterRepository.scheduleConsultation(
                 leadId = leadId,
                 scheduledAtIso = scheduledAtIso,
                 durationMinutes = durationMinutes,
@@ -395,12 +525,22 @@ class ContactDetailsViewModel @Inject constructor(
                 consultantId = consultantId,
                 createdByName = rep
             )
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Consultation scheduled"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to schedule consultation", isError = true))
+            }
         }
     }
 
     fun updateMasterConsultationOutcome(consultationId: Long, status: String, outcome: String) {
         viewModelScope.launch {
-            leadMasterRepository.updateConsultationOutcome(consultationId, status, outcome)
+            val res = leadMasterRepository.updateConsultationOutcome(consultationId, status, outcome)
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Consultation updated"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update consultation", isError = true))
+            }
         }
     }
 
@@ -415,7 +555,7 @@ class ContactDetailsViewModel @Inject constructor(
         val leadId = currentLeadMasterId ?: return
         viewModelScope.launch {
             val rep = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
-            leadMasterRepository.saveRequirement(
+            val res = leadMasterRepository.saveRequirement(
                 leadId = leadId,
                 localityText = localityText,
                 bhkText = bhkText,
@@ -427,10 +567,46 @@ class ContactDetailsViewModel @Inject constructor(
                 notes = notes,
                 capturedByName = rep
             )
+            if (res.isSuccess) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Buyer requirements updated"))
+            } else {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(res.exceptionOrNull()?.message ?: "Failed to update requirements", isError = true))
+            }
         }
     }
 
     // ── Legacy Lead Compatibility Actions ──
+
+    fun applyLocalLeadDraft(draft: LocalLeadDraft) {
+        val pId = currentPersonId ?: return
+        val currentLead = (_uiState.value as? ContactDetailUiState.Success)?.lead
+        val currentStatus = currentLead?.status ?: LeadStatus.NEW
+        val currentPriority = currentLead?.priority ?: LeadPriority.MEDIUM
+        viewModelScope.launch {
+            try {
+                var updatedCount = 0
+                if (draft.status != currentStatus) {
+                    leadRepository.updateLeadStatus(pId, draft.status)
+                    updatedCount++
+                }
+                if (draft.priority != currentPriority) {
+                    leadRepository.updateLeadPriority(pId, draft.priority)
+                    updatedCount++
+                }
+                val updatedLead = leadRepository.getLeadForPerson(pId)
+                val current = _uiState.value
+                if (current is ContactDetailUiState.Success && updatedLead != null) {
+                    _uiState.value = current.copy(lead = updatedLead)
+                }
+                if (updatedCount > 0) {
+                    val msg = if (updatedCount == 1) "Lead detail updated" else "Updated $updatedCount lead details"
+                    _updateFeedback.tryEmit(CrmUpdateFeedback(msg))
+                }
+            } catch (e: Exception) {
+                _updateFeedback.tryEmit(CrmUpdateFeedback(e.message ?: "Failed to update lead details", isError = true))
+            }
+        }
+    }
 
     fun updateLeadStatus(status: LeadStatus) {
         val pId = currentPersonId ?: return
@@ -441,6 +617,7 @@ class ContactDetailsViewModel @Inject constructor(
             if (current is ContactDetailUiState.Success && updatedLead != null) {
                 _uiState.value = current.copy(lead = updatedLead)
             }
+            _updateFeedback.tryEmit(CrmUpdateFeedback("Lead status updated"))
         }
     }
 
@@ -453,6 +630,7 @@ class ContactDetailsViewModel @Inject constructor(
             if (current is ContactDetailUiState.Success && updatedLead != null) {
                 _uiState.value = current.copy(lead = updatedLead)
             }
+            _updateFeedback.tryEmit(CrmUpdateFeedback("Lead priority updated"))
         }
     }
 
@@ -465,6 +643,7 @@ class ContactDetailsViewModel @Inject constructor(
             if (current is ContactDetailUiState.Success && updatedLead != null) {
                 _uiState.value = current.copy(lead = updatedLead)
             }
+            _updateFeedback.tryEmit(CrmUpdateFeedback("Local notes updated"))
         }
     }
 
@@ -481,6 +660,7 @@ class ContactDetailsViewModel @Inject constructor(
                     feedbackNotes = feedback
                 )
             }
+            _updateFeedback.tryEmit(CrmUpdateFeedback("Client feedback saved"))
         }
     }
 
@@ -493,6 +673,9 @@ class ContactDetailsViewModel @Inject constructor(
             if (current is ContactDetailUiState.Success && updatedLead != null) {
                 _uiState.value = current.copy(lead = updatedLead)
             }
+            _updateFeedback.tryEmit(
+                CrmUpdateFeedback(if (nextFollowUpAt == null) "Follow-up cleared" else "Follow-up scheduled")
+            )
         }
     }
 
@@ -504,6 +687,156 @@ class ContactDetailsViewModel @Inject constructor(
             val current = _uiState.value
             if (current is ContactDetailUiState.Success && updatedLead != null) {
                 _uiState.value = current.copy(lead = updatedLead)
+            }
+        }
+    }
+
+    // ── Custom Contact Ringtone Actions ──
+
+    private fun refreshRingtoneState(contact: ContactDto, person: Person?) {
+        viewModelScope.launch {
+            var resolvedAndroidId: String? = null
+            for (phone in contact.phoneNumbers) {
+                if (phone.isBlank()) continue
+                val foundId = contactRingtoneCoordinator.findContactIdByPhone(phone)
+                if (!foundId.isNullOrBlank()) {
+                    resolvedAndroidId = foundId
+                    break
+                }
+            }
+            if (resolvedAndroidId == null && contact.contactId.all { it.isDigit() } && contact.contactId.isNotBlank()) {
+                resolvedAndroidId = contact.contactId
+            }
+
+            if (resolvedAndroidId != null) {
+                val (storedUri, title) = contactRingtoneCoordinator.getRingtoneInfo(resolvedAndroidId)
+                _ringtoneState.value = ContactRingtoneUiState(
+                    linkedAndroidContactId = resolvedAndroidId,
+                    ringtoneUri = storedUri,
+                    ringtoneTitle = title,
+                    hasCustomRingtone = !storedUri.isNullOrBlank(),
+                    isLinkedToDeviceContact = true,
+                    isBusy = false
+                )
+            } else {
+                val personUri = person?.id?.let { ringtoneRepository.personSpecific(it) }
+                val personUriStr = personUri?.toString()
+                val title = if (personUri != null) {
+                    ringtoneRepository.getRingtoneTitle(personUri)
+                } else {
+                    "System Default"
+                }
+                _ringtoneState.value = ContactRingtoneUiState(
+                    linkedAndroidContactId = null,
+                    ringtoneUri = personUriStr,
+                    ringtoneTitle = title,
+                    hasCustomRingtone = personUri != null,
+                    isLinkedToDeviceContact = false,
+                    isBusy = false
+                )
+            }
+        }
+    }
+
+    fun assignCustomRingtone(
+        uriString: String,
+        onPermissionRequired: () -> Unit
+    ) {
+        val current = _uiState.value as? ContactDetailUiState.Success ?: return
+        val contact = current.contact
+        val person = current.person
+        viewModelScope.launch {
+            _ringtoneState.value = _ringtoneState.value.copy(isBusy = true)
+            val result = contactRingtoneCoordinator.assignRingtoneForContactOrPhone(
+                existingContactId = _ringtoneState.value.linkedAndroidContactId,
+                displayName = contact.name,
+                phoneNumbers = contact.phoneNumbers,
+                ringtoneUriString = uriString
+            )
+            when (result) {
+                is ContactOperationResult.Success -> {
+                    val (_, title) = contactRingtoneCoordinator.getRingtoneInfo(result.contactId)
+                    val finalUri = result.ringtoneUri
+                    if (person != null && !finalUri.isNullOrBlank()) {
+                        runCatching { ringtoneRepository.setRingtoneForPerson(person.id, Uri.parse(finalUri)) }
+                    }
+                    _ringtoneState.value = ContactRingtoneUiState(
+                        linkedAndroidContactId = result.contactId,
+                        ringtoneUri = finalUri,
+                        ringtoneTitle = title,
+                        hasCustomRingtone = !finalUri.isNullOrBlank(),
+                        isLinkedToDeviceContact = true,
+                        isBusy = false
+                    )
+                    launch { deviceContactsRepository.refreshContacts() }
+                    _updateFeedback.tryEmit(CrmUpdateFeedback("Custom ringtone set: $title"))
+                }
+                is ContactOperationResult.PermissionRequired -> {
+                    _ringtoneState.value = _ringtoneState.value.copy(isBusy = false)
+                    onPermissionRequired()
+                }
+                is ContactOperationResult.Error -> {
+                    _ringtoneState.value = _ringtoneState.value.copy(isBusy = false)
+                    _updateFeedback.tryEmit(CrmUpdateFeedback(result.message, isError = true))
+                }
+                else -> {
+                    _ringtoneState.value = _ringtoneState.value.copy(isBusy = false)
+                    _updateFeedback.tryEmit(
+                        CrmUpdateFeedback("Could not update ringtone (${result::class.simpleName})", isError = true)
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetCustomRingtone(onPermissionRequired: () -> Unit) {
+        val current = _uiState.value as? ContactDetailUiState.Success ?: return
+        val contact = current.contact
+        val person = current.person
+        val linkedId = _ringtoneState.value.linkedAndroidContactId
+
+        viewModelScope.launch {
+            _ringtoneState.value = _ringtoneState.value.copy(isBusy = true)
+            if (linkedId != null) {
+                when (val result = contactRingtoneCoordinator.resetToDefault(linkedId, contact.phoneNumbers)) {
+                    is ContactOperationResult.Success -> {
+                        if (person != null) {
+                            runCatching { ringtoneRepository.setRingtoneForPerson(person.id, null) }
+                        }
+                        _ringtoneState.value = _ringtoneState.value.copy(
+                            ringtoneUri = null,
+                            ringtoneTitle = "System Default",
+                            hasCustomRingtone = false,
+                            isBusy = false
+                        )
+                        _updateFeedback.tryEmit(CrmUpdateFeedback("Ringtone reset to System Default"))
+                    }
+                    is ContactOperationResult.PermissionRequired -> {
+                        _ringtoneState.value = _ringtoneState.value.copy(isBusy = false)
+                        onPermissionRequired()
+                    }
+                    is ContactOperationResult.Error -> {
+                        _ringtoneState.value = _ringtoneState.value.copy(isBusy = false)
+                        _updateFeedback.tryEmit(CrmUpdateFeedback(result.message, isError = true))
+                    }
+                    else -> {
+                        _ringtoneState.value = _ringtoneState.value.copy(isBusy = false)
+                        _updateFeedback.tryEmit(
+                            CrmUpdateFeedback("Could not reset ringtone (${result::class.simpleName})", isError = true)
+                        )
+                    }
+                }
+            } else {
+                if (person != null) {
+                    runCatching { ringtoneRepository.setRingtoneForPerson(person.id, null) }
+                }
+                _ringtoneState.value = _ringtoneState.value.copy(
+                    ringtoneUri = null,
+                    ringtoneTitle = "System Default",
+                    hasCustomRingtone = false,
+                    isBusy = false
+                )
+                _updateFeedback.tryEmit(CrmUpdateFeedback("Ringtone reset to System Default"))
             }
         }
     }

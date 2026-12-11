@@ -4,12 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +19,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.callog.presentation.components.GlassyCard
+import com.example.callog.presentation.components.AllSetCard
+import com.example.callog.presentation.components.AllSetStatusPill
+import com.example.callog.presentation.components.AllSetTopBar
 import com.example.callog.presentation.theme.*
 
 @Composable
@@ -31,23 +30,13 @@ private fun AuthMessageBanner(
     isError: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (isError) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-    } else {
-        Teal500.copy(alpha = 0.14f)
-    }
-    val borderColor = if (isError) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-    } else {
-        Teal400.copy(alpha = 0.45f)
-    }
-    val contentColor = if (isError) MaterialTheme.colorScheme.error else Teal300
+    val pair = if (isError) AllSetTheme.colors.syncFailed else AllSetTheme.colors.syncSuccess
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        shape = CallogShapes.interactive,
+        color = pair.container,
+        border = BorderStroke(1.dp, pair.border)
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -57,13 +46,13 @@ private fun AuthMessageBanner(
             Icon(
                 imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircleOutline,
                 contentDescription = null,
-                tint = contentColor,
+                tint = pair.content,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
-                color = contentColor
+                color = pair.content
             )
         }
     }
@@ -93,43 +82,36 @@ fun LoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .padding(horizontal = AllSetSpacing.xl, vertical = AllSetSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                shape = CallogShapes.pill,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-            ) {
-                Text(
-                    text = "STEP 1 OF 2 • ACCOUNT SIGN-IN",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
+            AllSetStatusPill(
+                label = "STEP 1 OF 2 • ACCOUNT SIGN-IN",
+                colors = AllSetTheme.colors.callOutgoing
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(AllSetSpacing.lg))
 
             Box(
                 modifier = Modifier
-                    .size(68.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    .size(64.dp)
+                    .clip(CallogShapes.container)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(30.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(AllSetSpacing.lg))
 
             Text(
                 text = "Welcome to AllSet CRM",
@@ -140,19 +122,22 @@ fun LoginScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Sign in with your company email & password to access Leads Master, calls, and recordings.",
+                text = "Sign in with your company email and password to access your pipeline, calls, and recordings.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(AllSetSpacing.xl))
 
-            GlassyCard {
+            AllSetCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp),
+                contentPadding = PaddingValues(AllSetSpacing.lg)
+            ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (!errorMessage.isNullOrBlank()) {
@@ -168,11 +153,15 @@ fun LoginScreen(
                         label = { Text("Work Email") },
                         placeholder = { Text("name@allset.in") },
                         leadingIcon = {
-                            Icon(Icons.Default.Email, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Default.Email,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         enabled = !isLoading,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CallogShapes.inputShape,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -182,7 +171,11 @@ fun LoginScreen(
                         onValueChange = { password = it },
                         label = { Text("Password") },
                         leadingIcon = {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         },
                         trailingIcon = {
                             IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
@@ -195,7 +188,7 @@ fun LoginScreen(
                         visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         enabled = !isLoading,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CallogShapes.inputShape,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -218,7 +211,7 @@ fun LoginScreen(
                             }
                         },
                         enabled = !isLoading && email.isNotBlank() && password.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CallogShapes.buttonShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
@@ -232,7 +225,11 @@ fun LoginScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Text("Signing In...", fontWeight = FontWeight.Bold)
                         } else {
-                            Text("Sign In", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Sign In",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
@@ -244,7 +241,7 @@ fun LoginScreen(
                                 }
                             },
                             enabled = !isLoading,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CallogShapes.buttonShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -256,17 +253,22 @@ fun LoginScreen(
                     }
 
                     if (onDevSkipLogin != null) {
+                        val warnPair = AllSetTheme.colors.leadWarm
                         OutlinedButton(
                             onClick = onDevSkipLogin,
                             enabled = !isLoading,
-                            border = BorderStroke(1.dp, Amber500.copy(alpha = 0.5f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber500),
-                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, warnPair.border),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = warnPair.content),
+                            shape = CallogShapes.buttonShape,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .height(48.dp)
                         ) {
-                            Icon(Icons.Default.DeveloperMode, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.DeveloperMode,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Continue without Sign-In (Dev)", fontWeight = FontWeight.SemiBold)
                         }
@@ -274,18 +276,26 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(AllSetSpacing.lg))
 
             if (onRegisterClick != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Don't have an account?", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "Don't have an account?",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     TextButton(onClick = onRegisterClick, enabled = !isLoading) {
-                        Text("Register Now", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Register Now",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             } else {
                 Text(
-                    text = "Authorized AllSet sales reps only. Contact your CRM administrator if you need login credentials.",
+                    text = "Authorized AllSet sales reps only. Contact your CRM administrator if you need credentials.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -296,7 +306,6 @@ fun LoginScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RegisterScreen(
     onRegisterSuccess: () -> Unit = {},
@@ -315,33 +324,28 @@ fun RegisterScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Create Account", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick, enabled = !isLoading) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            AllSetTopBar(
+                title = "Create Account",
+                onBackClick = { if (!isLoading) onBackClick() }
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(AllSetSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(AllSetSpacing.lg)
         ) {
             Text(
                 text = "Join your organization's AllSet CRM workspace",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Slate400
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (!errorMessage.isNullOrBlank()) {
@@ -356,6 +360,7 @@ fun RegisterScreen(
                 onValueChange = { fullName = it },
                 label = { Text("Full Name") },
                 enabled = !isLoading,
+                shape = CallogShapes.inputShape,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
@@ -366,6 +371,7 @@ fun RegisterScreen(
                 label = { Text("Work Email") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 enabled = !isLoading,
+                shape = CallogShapes.inputShape,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
@@ -377,6 +383,7 @@ fun RegisterScreen(
                 placeholder = { Text("+919876543210") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 enabled = !isLoading,
+                shape = CallogShapes.inputShape,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
@@ -396,11 +403,12 @@ fun RegisterScreen(
                 visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 enabled = !isLoading,
+                shape = CallogShapes.inputShape,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(AllSetSpacing.sm))
 
             Button(
                 onClick = {
@@ -410,16 +418,16 @@ fun RegisterScreen(
                         onRegisterSuccess()
                     }
                 },
+                shape = CallogShapes.buttonShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
-                enabled = !isLoading && fullName.isNotBlank() && email.isNotBlank() && password.length >= 6,
-                colors = ButtonDefaults.buttonColors(containerColor = Teal300, contentColor = Slate900)
+                    .height(52.dp),
+                enabled = !isLoading && fullName.isNotBlank() && email.isNotBlank() && password.length >= 6
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
-                        color = Slate900,
+                        color = MaterialTheme.colorScheme.onPrimary,
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -432,7 +440,6 @@ fun RegisterScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ForgotPasswordScreen(
     onResetSent: () -> Unit = {},
@@ -447,32 +454,28 @@ fun ForgotPasswordScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Reset Password", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick, enabled = !isLoading) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            AllSetTopBar(
+                title = "Reset Password",
+                onBackClick = { if (!isLoading) onBackClick() }
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(AllSetSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(AllSetSpacing.lg)
         ) {
             Text(
                 text = "Enter your work email address to receive a secure password reset link.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Slate400
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (!errorMessage.isNullOrBlank()) {
@@ -488,11 +491,12 @@ fun ForgotPasswordScreen(
                 label = { Text("Work Email") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 enabled = !isLoading,
+                shape = CallogShapes.inputShape,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(AllSetSpacing.md))
 
             Button(
                 onClick = {
@@ -502,16 +506,16 @@ fun ForgotPasswordScreen(
                         onResetSent()
                     }
                 },
+                shape = CallogShapes.buttonShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
-                enabled = !isLoading && email.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Teal300, contentColor = Slate900)
+                    .height(52.dp),
+                enabled = !isLoading && email.isNotBlank()
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
-                        color = Slate900,
+                        color = MaterialTheme.colorScheme.onPrimary,
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -524,7 +528,6 @@ fun ForgotPasswordScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OtpVerificationScreen(
     destinationAddress: String,
@@ -536,33 +539,29 @@ fun OtpVerificationScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Verify Code", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            AllSetTopBar(
+                title = "Verify Code",
+                onBackClick = onBackClick
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(24.dp),
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(AllSetSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(AllSetSpacing.lg)
         ) {
             Text(
                 text = "Enter the 6-digit code sent to $destinationAddress",
                 style = MaterialTheme.typography.bodyLarge,
-                color = Slate300,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
@@ -571,19 +570,20 @@ fun OtpVerificationScreen(
                 onValueChange = { if (it.length <= 6) otpCode = it },
                 label = { Text("6-Digit OTP") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                shape = CallogShapes.inputShape,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(AllSetSpacing.md))
 
             Button(
                 onClick = onVerified,
+                shape = CallogShapes.buttonShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
-                enabled = otpCode.length == 6,
-                colors = ButtonDefaults.buttonColors(containerColor = Teal300, contentColor = Slate900)
+                    .height(52.dp),
+                enabled = otpCode.length == 6
             ) {
                 Text("Verify & Sign In", fontWeight = FontWeight.Bold)
             }

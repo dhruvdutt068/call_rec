@@ -34,6 +34,26 @@ data class LeadTaskEntity(
     val isCompleted: Boolean
         get() = status.equals("completed", ignoreCase = true) || status.equals("done", ignoreCase = true)
 
+    fun isAssignedTo(userId: String?): Boolean {
+        val target = userId?.trim()?.takeIf { it.isNotBlank() } ?: return false
+        return fkAssignee?.trim().equals(target, ignoreCase = true)
+    }
+
+    fun displayTaskType(): String = formatTaskTypeLabel(taskType)
+
+    fun secondaryTitle(): String? {
+        val trimmed = title.trim()
+        if (trimmed.isBlank()) return null
+        val typeLabel = displayTaskType()
+        return if (trimmed.equals(taskType.trim(), ignoreCase = true) ||
+            trimmed.equals(typeLabel, ignoreCase = true)
+        ) {
+            null
+        } else {
+            trimmed
+        }
+    }
+
     fun toRemoteInsert(): com.example.callog.data.remote.model.SupabaseLeadTaskInsert =
         com.example.callog.data.remote.model.SupabaseLeadTaskInsert(
             leadId = leadId,
@@ -64,6 +84,22 @@ data class LeadTaskEntity(
     )
 
     companion object {
+        fun formatTaskTypeLabel(raw: String): String {
+            val normalized = raw.trim().lowercase()
+            return when (normalized) {
+                "" -> "Task"
+                "call" -> "Call"
+                "whatsapp", "wa" -> "WhatsApp"
+                "followup", "follow_up", "follow-up" -> "Follow-up"
+                "visit", "site_visit", "site-visit" -> "Site Visit"
+                else -> normalized
+                    .split("_", "-", " ")
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+                    .ifBlank { "Task" }
+            }
+        }
+
         fun fromRemote(dto: SupabaseLeadTask): LeadTaskEntity = LeadTaskEntity(
             id = dto.id ?: 0L,
             leadId = dto.leadId,

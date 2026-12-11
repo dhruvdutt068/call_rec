@@ -1,11 +1,8 @@
 package com.example.callog.presentation.call
 
 import androidx.compose.animation.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CallMerge
@@ -14,14 +11,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.callog.domain.call.CallSessionState
 import com.example.callog.domain.call.CallState
+import com.example.callog.presentation.components.AllSetStatusPill
 import com.example.callog.presentation.components.ContactAvatar
 import com.example.callog.presentation.theme.*
 
@@ -34,6 +30,8 @@ fun MultiCallLineCard(
     onEndHeldCall: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val extended = AllSetTheme.colors
+
     AnimatedVisibility(
         visible = heldSessions.isNotEmpty(),
         enter = fadeIn() + expandVertically(),
@@ -48,16 +46,16 @@ fun MultiCallLineCard(
         ) {
             heldSessions.forEach { heldSession ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Slate900.copy(alpha = 0.95f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Slate800),
-                    shadowElevation = 8.dp,
+                    shape = CallogShapes.card,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -77,24 +75,15 @@ fun MultiCallLineCard(
                                     text = heldSession.callerDisplayName.ifBlank { heldSession.phoneNumber },
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Slate50,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = Amber500.copy(alpha = 0.2f)
-                                ) {
-                                    Text(
-                                        text = if (heldSession.state == CallState.ON_HOLD) "ON HOLD" else heldSession.state.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Amber500,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
+                                AllSetStatusPill(
+                                    label = if (heldSession.state == CallState.ON_HOLD) "ON HOLD" else heldSession.state.name,
+                                    colors = extended.leadWarm
+                                )
                             }
 
                             val min = heldSession.durationSeconds / 60
@@ -103,63 +92,52 @@ fun MultiCallLineCard(
 
                             Text(
                                 text = "${heldSession.phoneNumber} • $durationText",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Slate400,
-                                maxLines = 1
+                                style = CallogTypography.denseData.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        // Multi-Call Control Actions (Swap, Merge, End)
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Swap Line Action
-                            IconButton(
+                            FilledTonalIconButton(
                                 onClick = onSwapCalls,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Teal500.copy(alpha = 0.2f))
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.SyncAlt,
                                     contentDescription = "Swap Calls",
-                                    tint = Teal300,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
 
-                            // Merge Conference Action
                             if (activeSession != null) {
-                                IconButton(
+                                FilledTonalIconButton(
                                     onClick = { onMergeCalls(activeSession.callId, heldSession.callId) },
-                                    modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(AllSetBlue.copy(alpha = 0.2f))
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.CallMerge,
                                         contentDescription = "Merge Calls",
-                                        tint = AllSetBlue,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
 
-                            // End Held Line
-                            IconButton(
+                            FilledIconButton(
                                 onClick = { onEndHeldCall(heldSession.callId) },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Red500.copy(alpha = 0.2f))
+                                modifier = Modifier.size(40.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = extended.danger,
+                                    contentColor = extended.onDanger
+                                )
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.CallEnd,
                                     contentDescription = "End Held Call",
-                                    tint = Red500,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -171,7 +149,7 @@ fun MultiCallLineCard(
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(name = "Multi Call Line Card", showBackground = true)
+@Preview(name = "Multi Call Line Card", showBackground = true)
 @Composable
 fun MultiCallLineCardPreview() {
     CallogTheme {

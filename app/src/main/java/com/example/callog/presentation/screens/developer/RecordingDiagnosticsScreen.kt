@@ -279,7 +279,7 @@ fun RecordingDiagnosticsScreen(
             }
 
             // Filters
-            ScrollableTabRow(
+            SecondaryScrollableTabRow(
                 selectedTabIndex = when (selectedFilter) {
                     "All" -> 0
                     "Matched" -> 1

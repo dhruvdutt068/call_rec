@@ -98,8 +98,8 @@ fun DeveloperDashboardScreen(
             if (isSyncing) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Teal500.copy(alpha = 0.15f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Teal500.copy(alpha = 0.3f)),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -108,7 +108,7 @@ fun DeveloperDashboardScreen(
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
-                            color = Teal300,
+                            color = MaterialTheme.colorScheme.primary,
                             strokeWidth = 2.5.dp
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -116,13 +116,13 @@ fun DeveloperDashboardScreen(
                             Text(
                                 text = "Active Synchronization",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Teal300,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = syncProgress ?: "Processing pipeline...",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate300
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(
@@ -132,7 +132,7 @@ fun DeveloperDashboardScreen(
                             Icon(
                                 Icons.Default.Close,
                                 contentDescription = "Cancel Sync",
-                                tint = Slate400,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -143,7 +143,7 @@ fun DeveloperDashboardScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     TelemetryRow(
                         icon = Icons.Default.Schedule,
-                        iconTint = Teal300,
+                        iconTint = MaterialTheme.colorScheme.primary,
                         label = "Last Sync Attempt",
                         value = lastSyncTime
                     )
@@ -155,33 +155,33 @@ fun DeveloperDashboardScreen(
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = null,
-                            tint = Teal300,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = "Sync Health Status",
-                            color = Slate400,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = when (lastSyncStatus) {
-                                "SUCCESS" -> Teal500.copy(alpha = 0.2f)
+                                "SUCCESS" -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                                 "RUNNING" -> AllSetAmber.copy(alpha = 0.2f)
                                 "FAILED" -> MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
-                                else -> Slate700.copy(alpha = 0.4f)
+                                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                             }
                         ) {
                             Text(
                                 text = lastSyncStatus,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 color = when (lastSyncStatus) {
-                                    "SUCCESS" -> Teal300
+                                    "SUCCESS" -> MaterialTheme.colorScheme.primary
                                     "RUNNING" -> AllSetAmber
                                     "FAILED" -> MaterialTheme.colorScheme.error
-                                    else -> Slate400
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.bodySmall
@@ -206,7 +206,7 @@ fun DeveloperDashboardScreen(
 
                     TelemetryRow(
                         icon = Icons.Default.EventNote,
-                        iconTint = Teal300,
+                        iconTint = MaterialTheme.colorScheme.primary,
                         label = "Local Diagnostic Logs",
                         value = "${syncLogs.size} logs stored"
                     )
@@ -222,7 +222,7 @@ fun DeveloperDashboardScreen(
                         iconTint = AllSetLavender,
                         label = "Pending Firestore Syncs",
                         value = "$pendingCallsCount calls",
-                        valueColor = if (pendingCallsCount > 0) AllSetAmber else Slate50
+                        valueColor = if (pendingCallsCount > 0) AllSetAmber else MaterialTheme.colorScheme.onBackground
                     )
 
                     TelemetryRow(
@@ -230,7 +230,7 @@ fun DeveloperDashboardScreen(
                         iconTint = AllSetLavender,
                         label = "Pending Supabase Syncs",
                         value = "$pendingSalesCallsCount records",
-                        valueColor = if (pendingSalesCallsCount > 0) AllSetAmber else Slate50
+                        valueColor = if (pendingSalesCallsCount > 0) AllSetAmber else MaterialTheme.colorScheme.onBackground
                     )
 
                     TelemetryRow(
@@ -238,7 +238,7 @@ fun DeveloperDashboardScreen(
                         iconTint = AllSetLavender,
                         label = "Recordings Awaiting Upload",
                         value = "$pendingRecordingsCount files",
-                        valueColor = if (pendingRecordingsCount > 0) AllSetAmber else Slate50
+                        valueColor = if (pendingRecordingsCount > 0) AllSetAmber else MaterialTheme.colorScheme.onBackground
                     )
 
                     TelemetryRow(
@@ -256,21 +256,21 @@ fun DeveloperDashboardScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     TelemetryRow(
                         icon = Icons.Default.DeveloperMode,
-                        iconTint = Slate400,
+                        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                         label = "Hardware Model",
                         value = "${Build.MANUFACTURER} ${Build.MODEL}"
                     )
 
                     TelemetryRow(
                         icon = Icons.Default.Android,
-                        iconTint = Slate400,
+                        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                         label = "Android Release Version",
                         value = "OS ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
                     )
 
                     TelemetryRow(
                         icon = Icons.Default.Code,
-                        iconTint = Slate400,
+                        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                         label = "Application Version",
                         value = "1.0.0 (Release)"
                     )
@@ -283,7 +283,7 @@ fun DeveloperDashboardScreen(
                 onClick = onNavigateToLogs,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Teal500, contentColor = Slate50)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onBackground)
             ) {
                 Icon(Icons.Default.History, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -294,7 +294,7 @@ fun DeveloperDashboardScreen(
                 onClick = onNavigateToRecordingDiagnostics,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Teal500, contentColor = Slate50)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onBackground)
             ) {
                 Icon(Icons.Default.Mic, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -387,7 +387,7 @@ fun DashboardSectionHeader(title: String) {
         text = title,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-        color = Slate50,
+        color = MaterialTheme.colorScheme.onBackground,
         modifier = Modifier.padding(bottom = 2.dp)
     )
 }
@@ -398,7 +398,7 @@ fun TelemetryRow(
     iconTint: Color,
     label: String,
     value: String,
-    valueColor: Color = Slate50
+    valueColor: Color = MaterialTheme.colorScheme.onBackground
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -413,7 +413,7 @@ fun TelemetryRow(
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = label,
-            color = Slate400,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f)
         )
