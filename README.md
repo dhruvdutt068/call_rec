@@ -15,7 +15,8 @@ A high-performance Android application built using Kotlin and Jetpack Compose de
 * **Firebase Cloud Storage Uploads**: Uploads audio recording files to secure storage folders structured by date and normalized device details.
 * **Supabase Sales & Identity Integration**: Synchronizes canonical `people`, `phone_numbers`, `contact_aliases`, `devices`, and `sales_calls` to remote Supabase PostgreSQL tables.
 * **Background Sync Service**: Employs Android `WorkManager` with exponential backoff retries to automatically sync pending data and upload recordings in the background when connected to the internet.
-* **Local Database Caching (Room v17)**: Offline-first Room SQLite DB caching call records, canonical CRM people, phone numbers, device aliases, favorites, notes, tags, and sync status with `personId` indexing.
+* **Company-specific lead sync** uses the signed-in Supabase assignment for lead reads, writes and local lookups. See the [Android implementation and upgrade notes](documents/MULTITENANCY_IMPLEMENTATION_PLAN.md) for offline behavior and limitations.
+* **Local Database Caching (Room v30)**: Offline-first Room SQLite DB caching call records, canonical CRM people, phone numbers, device aliases, favorites, notes, tags, and sync status with `personId` indexing.
 * **SIM & Dual SIM Management**: Tracks and handles call routing and identification across multi-SIM hardware through dedicated SIM managers.
 * **CRM Custom Ringtone & Haptics Engine**: Dynamic ringtone resolution and distinctive tactile vibration profiles (double-pulse for HOT, standard for WARM, subtle chime for COLD) based on a 5-tier priority hierarchy (Person-specific > CRM Priority > Lead Status > Customer > Default).
 * **OEM Dual-Ringing Prevention & MediaStore Contact Sync**: Injects MediaStore-exported ringtone URIs into Android's `ContactsContract.Contacts.CUSTOM_RINGTONE` so Samsung/OEM dialers ring natively without audio collisions or dual-ringing races.
