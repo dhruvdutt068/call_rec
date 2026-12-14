@@ -37,7 +37,6 @@ class ContactRingtoneSyncTest {
     private lateinit var fakeRingtoneController: CallSessionManagerTest.FakeRingtoneController
     private lateinit var fakeDialerRoleManager: FakeDialerRoleManager
     private lateinit var fakePersonRepo: CallSessionManagerTest.FakePersonRepository
-    private lateinit var fakeLeadRepo: CallSessionManagerTest.FakeLeadRepository
     private lateinit var callSessionManager: CallSessionManager
 
     private fun createFakeContext(): Context {
@@ -62,7 +61,6 @@ class ContactRingtoneSyncTest {
         fakeDialerRoleManager = FakeDialerRoleManager(fakeContext, isDefault = false)
 
         fakePersonRepo = CallSessionManagerTest.FakePersonRepository()
-        fakeLeadRepo = CallSessionManagerTest.FakeLeadRepository()
         val fakeCallRepo = CallSessionManagerTest.FakeCallRepository()
         val fakeSimRepo = CallSessionManagerTest.FakeSimRepository(fakeContext)
         val fakeAudioCtrl = com.example.callog.core.telecom.CallAudioController(fakeContext)
@@ -74,7 +72,6 @@ class ContactRingtoneSyncTest {
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepo,
-            leadRepository = fakeLeadRepo,
             callRepository = fakeCallRepo,
             simRepository = fakeSimRepo,
             ringtoneController = fakeRingtoneController,

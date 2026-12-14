@@ -358,7 +358,7 @@ class CallSimulatorManager @Inject constructor(
             callDao.insertCall(callEntity)
             DeveloperLogger.info("SIMULATOR_DB_SAVED", "Saved simulated CallEntity #$generatedId for ${session.phoneNumber}")
 
-            // Insert SalesCallEntity for sales pipeline CRM analytics
+            // Insert SalesCallEntity locally with SIMULATED status so it never uploads to production Supabase
             val salesCallEntity = SalesCallEntity(
                 salespersonPhone = "Simulated Device",
                 salespersonName = "Sales Rep",
@@ -368,7 +368,7 @@ class CallSimulatorManager @Inject constructor(
                 callId = generatedId,
                 duration = session.durationSeconds,
                 personId = session.personId,
-                syncStatus = "PENDING"
+                syncStatus = "SIMULATED"
             )
             salesCallDao.insertSalesCall(salesCallEntity)
 

@@ -406,6 +406,10 @@ class CentralPersonIdentityTest {
             syncCursors.remove(entityType)
         }
 
+        override suspend fun clearAllSyncCursors() {
+            syncCursors.clear()
+        }
+
         override suspend fun clearAllSyncedPeople() {
             people.removeAll { it.syncStatus == "SYNCED" }
         }
@@ -416,6 +420,22 @@ class CentralPersonIdentityTest {
 
         override suspend fun clearAllSyncedAliases() {
             aliases.removeAll { it.syncStatus == "SYNCED" }
+        }
+
+        override suspend fun clearAllAliases() {
+            aliases.clear()
+        }
+
+        override suspend fun clearAllPhoneNumbers() {
+            phoneNumbers.clear()
+        }
+
+        override suspend fun clearAllPeople() {
+            people.clear()
+        }
+
+        override suspend fun clearAllDevices() {
+            devices.clear()
         }
     }
 }

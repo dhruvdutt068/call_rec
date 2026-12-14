@@ -544,6 +544,10 @@ class FakePersonDaoForCallTest : PersonDao {
         syncCursors.remove(entityType)
     }
 
+    override suspend fun clearAllSyncCursors() {
+        syncCursors.clear()
+    }
+
     override suspend fun clearAllSyncedPeople() {
         people.removeAll { it.syncStatus == "SYNCED" }
     }
@@ -554,6 +558,22 @@ class FakePersonDaoForCallTest : PersonDao {
 
     override suspend fun clearAllSyncedAliases() {
         aliases.removeAll { it.syncStatus == "SYNCED" }
+    }
+
+    override suspend fun clearAllAliases() {
+        aliases.clear()
+    }
+
+    override suspend fun clearAllPhoneNumbers() {
+        phoneNumbers.clear()
+    }
+
+    override suspend fun clearAllPeople() {
+        people.clear()
+    }
+
+    override suspend fun clearAllDevices() {
+        devices.clear()
     }
 }
 
@@ -621,6 +641,12 @@ class FakeCallDaoForTest : CallDao {
         val updated = calls.map {
             if (it.personId == oldPersonId) it.copy(personId = newPersonId) else it
         }
+        calls.clear()
+        calls.addAll(updated)
+    }
+
+    override suspend fun clearAllPersonIds() {
+        val updated = calls.map { it.copy(personId = null) }
         calls.clear()
         calls.addAll(updated)
     }

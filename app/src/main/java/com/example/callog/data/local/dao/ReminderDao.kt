@@ -46,4 +46,7 @@ interface ReminderDao {
 
     @Query("DELETE FROM reminders WHERE callId = :callId")
     suspend fun deleteRemindersForCall(callId: Long)
+
+    @Query("DELETE FROM reminders")
+    suspend fun clearAll()
 }

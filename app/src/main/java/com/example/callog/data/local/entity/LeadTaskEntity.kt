@@ -54,7 +54,7 @@ data class LeadTaskEntity(
         }
     }
 
-    fun toRemoteInsert(): com.example.callog.data.remote.model.SupabaseLeadTaskInsert =
+    fun toRemoteInsert(tenantId: String? = null): com.example.callog.data.remote.model.SupabaseLeadTaskInsert =
         com.example.callog.data.remote.model.SupabaseLeadTaskInsert(
             leadId = leadId,
             taskType = taskType,
@@ -63,7 +63,8 @@ data class LeadTaskEntity(
             dueAt = dueAt,
             status = status,
             outcome = outcome,
-            source = source
+            source = source,
+            tenantId = tenantId
         )
 
     fun toRemote(includeId: Boolean = !isLocalOnly): SupabaseLeadTask = SupabaseLeadTask(

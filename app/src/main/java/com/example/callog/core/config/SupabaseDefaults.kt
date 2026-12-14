@@ -26,7 +26,6 @@ object SupabaseDefaults {
     const val TABLE_PHONE_NUMBERS = "phone_numbers"
     const val TABLE_CONTACT_ALIASES = "contact_aliases"
     const val TABLE_DEVICES = "devices"
-    const val TABLE_LEADS = "leads"
     const val TABLE_SALES_CALLS = "sales_calls"
     const val TABLE_LEADS_MASTER = "leads_master"
     const val TABLE_LEAD_STAGES = "lead_stages"
@@ -44,6 +43,10 @@ object SupabaseDefaults {
     const val TABLE_USER_PROFILES = "user_profiles"
 
     // ── Supabase RPC Placeholders ──
+    const val RPC_APP_TENANT_ID = "app_tenant_id"
+    const val RPC_LIST_MY_ORGANIZATIONS = "list_my_organizations"
+    const val RPC_SET_ACTIVE_TENANT = "set_active_tenant"
+    const val RPC_GET_TENANT_TEAM_MEMBERS = "get_tenant_team_members"
     const val RPC_RESOLVE_AND_ATTACH_CONTACT = "resolve_and_attach_contact"
 
     // ── Firebase / Firestore / Storage Placeholders ──
@@ -62,12 +65,15 @@ object SupabaseDefaults {
     const val PREF_KEY_DEVICE_PHONE = "device_phone_number"
     const val PREF_KEY_DEVICE_OWNER = "device_owner_name"
     const val PREF_KEY_CUSTOM_RECORDING_PATH = "custom_recording_path"
+    const val PREF_KEY_LAST_SIGNED_IN_USER_ID = "last_signed_in_user_id"
+    const val PREF_KEY_SALES_CALLS_CUTOFF_MS = "sales_calls_not_before_ms"
 
     /**
      * Centralized remote model column & field name placeholders.
      */
     object Fields {
         // Common & Identity Fields
+        const val TENANT_ID = "tenant_id"
         const val ID = "id"
         const val DISPLAY_NAME = "display_name"
         const val COMPANY_NAME = "company_name"

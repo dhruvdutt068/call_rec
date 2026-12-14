@@ -8,6 +8,9 @@ import androidx.room.Update
 import com.example.callog.data.local.entity.LeadNoteEntity
 import kotlinx.coroutines.flow.Flow
 
+private const val ACTIVE_TENANT_NOTE_LEADS =
+    "leadId IN (SELECT id FROM leads_master WHERE tenantId = (SELECT tenantId FROM crm_session WHERE slot = 1 AND enabled = 1))"
+
 @Dao
 interface LeadNoteDao {
 
@@ -20,13 +23,13 @@ interface LeadNoteDao {
     @Update
     suspend fun updateNote(note: LeadNoteEntity)
 
-    @Query("SELECT * FROM lead_notes WHERE leadId = :leadId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM lead_notes WHERE $ACTIVE_TENANT_NOTE_LEADS AND leadId = :leadId ORDER BY createdAt DESC")
     fun getNotesForLeadFlow(leadId: Long): Flow<List<LeadNoteEntity>>
 
-    @Query("SELECT * FROM lead_notes WHERE leadId = :leadId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM lead_notes WHERE $ACTIVE_TENANT_NOTE_LEADS AND leadId = :leadId ORDER BY createdAt DESC")
     suspend fun getNotesForLead(leadId: Long): List<LeadNoteEntity>
 
-    @Query("SELECT * FROM lead_notes WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM lead_notes WHERE $ACTIVE_TENANT_NOTE_LEADS AND id = :id LIMIT 1")
     suspend fun getNoteById(id: Long): LeadNoteEntity?
 
     @Query("SELECT * FROM lead_notes WHERE syncStatus != 'SYNCED' ORDER BY createdAt ASC")

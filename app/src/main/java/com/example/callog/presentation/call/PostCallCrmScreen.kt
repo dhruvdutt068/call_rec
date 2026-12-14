@@ -100,22 +100,15 @@ fun PostCallCrmScreen(
         mutableStateOf(lead?.let { LeadMasterDraft.fromLead(it) })
     }
 
-    // Draft state for Legacy local lead when not yet in `leads_master`
-    var localDraft by remember(uiState.legacyLead?.status, uiState.legacyLead?.priority) {
-        mutableStateOf(LocalLeadDraft.fromLead(uiState.legacyLead))
-    }
-
     var showOwnersDialog by remember { mutableStateOf(false) }
     var showRequirementDialog by remember { mutableStateOf(false) }
     var showScheduleMeetingDialog by remember { mutableStateOf(false) }
     var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
     var showLeaveWarning by remember { mutableStateOf(false) }
 
-    val draftLeadChanges = remember(profile, masterDraft, uiState.legacyLead, localDraft, lookups) {
+    val draftLeadChanges = remember(profile, masterDraft, lookups) {
         if (profile != null && masterDraft != null) {
             buildLeadMasterDraftChanges(profile, masterDraft!!, lookups)
-        } else if (profile == null && uiState.person != null) {
-            buildLocalLeadDraftChanges(uiState.legacyLead, localDraft)
         } else {
             emptyList()
         }
@@ -218,12 +211,12 @@ fun PostCallCrmScreen(
                         followUpDays = followUpDays,
                         followUpTaskTitle = followUpTaskTitle,
                         leadMasterDraft = masterDraft,
-                        localLeadDraft = if (profile == null) localDraft else null
+                        localLeadDraft = null
                     )
                     val wrapUpChanges = buildPostCallWrapUpChanges(
                         request = pendingRequest,
                         profile = profile,
-                        legacyLead = uiState.legacyLead,
+                        legacyLead = null,
                         lookups = lookups
                     )
 
@@ -891,52 +884,6 @@ fun PostCallCrmScreen(
                                         )
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-            } else if (profile == null && uiState.person != null) {
-                // Legacy local status/priority selector when contact exists locally without leads_master
-                GlassyCard {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Quick Local Lead Status",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            LeadStatus.entries.forEach { st ->
-                                FilterChip(
-                                    selected = localDraft.status == st,
-                                    onClick = { localDraft = localDraft.copy(status = st) },
-                                    label = { Text(st.name.lowercase().replaceFirstChar { it.uppercase() }, maxLines = 1, softWrap = false) }
-                                )
-                            }
-                        }
-                        PostCallSectionLabel("PRIORITY")
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            LeadPriority.entries.forEach { pr ->
-                                FilterChip(
-                                    selected = localDraft.priority == pr,
-                                    onClick = { localDraft = localDraft.copy(priority = pr) },
-                                    label = { Text(pr.name.lowercase().replaceFirstChar { it.uppercase() }, maxLines = 1, softWrap = false) }
-                                )
                             }
                         }
                     }

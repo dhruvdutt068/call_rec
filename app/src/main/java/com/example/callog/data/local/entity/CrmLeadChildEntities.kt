@@ -102,7 +102,7 @@ data class LeadConsultationEntity(
     val syncStatus: String = "SYNCED",
     val isLocalOnly: Boolean = false
 ) {
-    fun toRemoteInsert(): com.example.callog.data.remote.model.SupabaseLeadConsultationInsert =
+    fun toRemoteInsert(tenantId: String? = null): com.example.callog.data.remote.model.SupabaseLeadConsultationInsert =
         com.example.callog.data.remote.model.SupabaseLeadConsultationInsert(
             leadId = leadId,
             scheduledAt = scheduledAt,
@@ -113,7 +113,8 @@ data class LeadConsultationEntity(
             outcome = outcome,
             fkConsultant = fkConsultant,
             createdByName = createdByName,
-            createdByRole = createdByRole
+            createdByRole = createdByRole,
+            tenantId = tenantId
         )
 
     fun toRemote(includeId: Boolean = !isLocalOnly): SupabaseLeadConsultation = SupabaseLeadConsultation(
@@ -178,7 +179,7 @@ data class LeadRequirementEntity(
     val syncStatus: String = "SYNCED",
     val isLocalOnly: Boolean = false
 ) {
-    fun toRemoteInsert(): com.example.callog.data.remote.model.SupabaseLeadRequirementInsert =
+    fun toRemoteInsert(tenantId: String? = null): com.example.callog.data.remote.model.SupabaseLeadRequirementInsert =
         com.example.callog.data.remote.model.SupabaseLeadRequirementInsert(
             leadId = leadId,
             locality = encodeStringListJson(localityText),
@@ -190,7 +191,8 @@ data class LeadRequirementEntity(
             carpetMax = carpetMax,
             notes = notes,
             capturedByName = capturedByName,
-            capturedByRole = capturedByRole
+            capturedByRole = capturedByRole,
+            tenantId = tenantId
         )
 
     fun toRemote(includeId: Boolean = !isLocalOnly): SupabaseLeadRequirement = SupabaseLeadRequirement(

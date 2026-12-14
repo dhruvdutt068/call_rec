@@ -12,7 +12,8 @@ data class SupabasePerson(
     @SerialName(Fields.NOTES) val notes: String? = null,
     @SerialName(Fields.CREATED_AT) val createdAt: String,
     @SerialName(Fields.UPDATED_AT) val updatedAt: String,
-    @SerialName("deleted_at") val deletedAt: String? = null
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )
 
 @Serializable
@@ -25,7 +26,8 @@ data class SupabasePhoneNumber(
     @SerialName(Fields.IS_PRIMARY) val isPrimary: Boolean,
     @SerialName(Fields.CREATED_AT) val createdAt: String,
     @SerialName("updated_at") val updatedAt: String? = null,
-    @SerialName("deleted_at") val deletedAt: String? = null
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )
 
 @Serializable
@@ -39,7 +41,8 @@ data class SupabaseContactAlias(
     @SerialName(Fields.NORMALIZED_NUMBER) val normalizedNumber: String,
     @SerialName(Fields.CREATED_AT) val createdAt: String,
     @SerialName("updated_at") val updatedAt: String? = null,
-    @SerialName("deleted_at") val deletedAt: String? = null
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )
 
 @Serializable
@@ -65,7 +68,8 @@ data class SupabaseDeltaContact(
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("deleted_at") val deletedAt: String? = null,
     @SerialName("phone_numbers") val phoneNumbers: List<SupabasePhoneNumber> = emptyList(),
-    @SerialName("aliases") val aliases: List<SupabaseContactAlias> = emptyList()
+    @SerialName("aliases") val aliases: List<SupabaseContactAlias> = emptyList(),
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )
 
 @Serializable
@@ -75,7 +79,8 @@ data class SupabaseDeltaResponse(
     @SerialName("has_more") val hasMore: Boolean = false,
     @SerialName("next_cursor") val nextCursor: SupabaseDeltaCursor? = null,
     @SerialName("minimum_supported_sync_timestamp") val minimumSupportedSyncTimestamp: String? = null,
-    @SerialName("requires_full_sync") val requiresFullSync: Boolean = false
+    @SerialName("requires_full_sync") val requiresFullSync: Boolean = false,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )
 
 @Serializable
@@ -86,7 +91,8 @@ data class SupabaseDevice(
     @SerialName(Fields.DEVICE_IDENTIFIER) val deviceIdentifier: String,
     @SerialName(Fields.CREATED_AT) val createdAt: String,
     @SerialName(Fields.UPDATED_AT) val updatedAt: String,
-    @SerialName(Fields.LAST_SYNC_AT) val lastSyncAt: String? = null
+    @SerialName(Fields.LAST_SYNC_AT) val lastSyncAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )
 
 @Serializable
@@ -105,5 +111,7 @@ data class PersonResolutionRequest(
 data class PersonResolutionResponse(
     @SerialName(Fields.PERSON_ID) val personId: String,
     @SerialName(Fields.PHONE_NUMBER_ID) val phoneNumberId: String? = null,
-    @SerialName(Fields.ALIAS_ID) val aliasId: String? = null
+    @SerialName(Fields.ALIAS_ID) val aliasId: String? = null,
+    @SerialName(Fields.DEVICE_ID) val deviceId: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )

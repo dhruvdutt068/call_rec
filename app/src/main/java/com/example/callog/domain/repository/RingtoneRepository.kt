@@ -42,4 +42,6 @@ interface RingtoneRepository {
     }
 
     fun getRingtoneTitle(uri: Uri?): String = if (uri == null) "System Default" else "Custom Audio"
+
+    fun clearPersonSpecificRingtones() {}
 }

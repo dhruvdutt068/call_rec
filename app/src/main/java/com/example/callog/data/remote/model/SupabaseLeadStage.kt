@@ -14,5 +14,6 @@ data class SupabaseLeadStage(
     @SerialName(Fields.SORT_ORDER) val sortOrder: Int = 0,
     @SerialName(Fields.IS_ACTIVE) val isActive: Boolean = true,
     @SerialName(Fields.KIND) val kind: String = "pipeline",
-    @SerialName(Fields.CREATED_AT) val createdAt: String? = null
+    @SerialName(Fields.CREATED_AT) val createdAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )

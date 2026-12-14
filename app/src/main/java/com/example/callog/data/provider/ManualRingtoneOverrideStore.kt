@@ -128,4 +128,15 @@ class ManualRingtoneOverrideStore @Inject constructor(
         val persisted = sp?.getStringSet(KEY_PHONES, emptySet()) ?: emptySet()
         Collections.unmodifiableSet(persisted + inMemoryPhones)
     }
+
+    fun clearAll() {
+        synchronized(lock) {
+            inMemoryContactIds.clear()
+            inMemoryPhones.clear()
+            prefs()?.edit()
+                ?.remove(KEY_CONTACT_IDS)
+                ?.remove(KEY_PHONES)
+                ?.apply()
+        }
+    }
 }

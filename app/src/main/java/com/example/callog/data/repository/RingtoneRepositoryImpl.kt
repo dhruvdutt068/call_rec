@@ -341,4 +341,24 @@ class RingtoneRepositoryImpl @Inject constructor(
 
     override suspend fun importRingtoneForPerson(personId: String, sourceUri: Uri): Result<Uri> =
         importAudioFile("$KEY_PREFIX_PERSON$personId", sourceUri)
+
+    override fun clearPersonSpecificRingtones() {
+        runCatching {
+            val sp = prefs()
+            val allKeys = sp.all.keys.filter {
+                it.startsWith(KEY_PREFIX_PERSON) || it.startsWith("${KEY_TITLE_PREFIX}$KEY_PREFIX_PERSON")
+            }
+            if (allKeys.isNotEmpty()) {
+                val editor = sp.edit()
+                allKeys.forEach { editor.remove(it) }
+                editor.apply()
+            }
+            val dir = getRingtonesDir()
+            dir.listFiles()?.forEach { file ->
+                if (file.name.startsWith(KEY_PREFIX_PERSON)) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
 }

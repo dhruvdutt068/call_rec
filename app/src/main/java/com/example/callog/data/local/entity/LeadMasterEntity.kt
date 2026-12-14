@@ -46,7 +46,8 @@ data class LeadMasterEntity(
     val createdAt: String? = null,
     val updatedAt: String? = null,
     val syncStatus: String = "SYNCED",
-    val isLocalOnly: Boolean = false
+    val isLocalOnly: Boolean = false,
+    val tenantId: String? = null
 ) {
     fun formattedPhone(): String {
         val digits = mobileToDigits(leadMobile)
@@ -61,6 +62,7 @@ data class LeadMasterEntity(
 
     fun toRemote(): SupabaseLeadMaster = SupabaseLeadMaster(
         id = id,
+        tenantId = tenantId,
         fkHashKey = fkHashKey,
         leadName = leadName,
         leadMobile = leadMobile,
@@ -87,6 +89,7 @@ data class LeadMasterEntity(
     )
 
     fun toRemoteInsert(nowIso: String): SupabaseLeadMasterInsert = SupabaseLeadMasterInsert(
+        tenantId = tenantId,
         fkHashKey = fkHashKey?.ifBlank { null } ?: if (normalizedMobile.isNotBlank()) "app_$normalizedMobile" else null,
         leadName = leadName,
         leadMobile = leadMobile,
@@ -149,6 +152,7 @@ data class LeadMasterEntity(
 
         fun fromRemote(dto: SupabaseLeadMaster, syncStatus: String = "SYNCED"): LeadMasterEntity = LeadMasterEntity(
             id = dto.id,
+            tenantId = dto.tenantId,
             fkHashKey = dto.fkHashKey,
             leadName = dto.leadName,
             leadMobile = dto.leadMobile,

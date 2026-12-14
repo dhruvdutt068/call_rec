@@ -5,15 +5,23 @@ import android.content.ContextWrapper
 import android.content.Intent
 import com.example.callog.data.local.dao.ReminderWithCall
 import com.example.callog.data.local.entity.CallEntity
+import com.example.callog.data.local.entity.LeadConsultationEntity
+import com.example.callog.data.local.entity.LeadMasterEntity
+import com.example.callog.data.local.entity.LeadNoteEntity
+import com.example.callog.data.local.entity.LeadRequirementEntity
+import com.example.callog.data.local.entity.LeadStatusEntity
+import com.example.callog.data.local.entity.LeadTaskEntity
 import com.example.callog.data.local.entity.ReminderEntity
 import com.example.callog.data.provider.ContactDto
+import com.example.callog.data.provider.ContactRingtoneSyncManager
 import com.example.callog.data.telecom.CallNotificationManager
 import com.example.callog.data.telecom.CallRingtoneManager
+import com.example.callog.data.telecom.MediaStoreRingtoneExporter
 import com.example.callog.data.telecom.TelecomCallController
 import com.example.callog.domain.call.*
 import com.example.callog.domain.model.*
 import com.example.callog.domain.repository.CallRepository
-import com.example.callog.domain.repository.LeadRepository
+import com.example.callog.domain.repository.LeadMasterRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.service.CallSessionManager
 import com.example.callog.core.telecom.CallAudioController
@@ -33,7 +41,8 @@ class CallSessionManagerTest {
 
     private lateinit var callSessionManager: CallSessionManager
     private lateinit var fakePersonRepository: FakePersonRepository
-    private lateinit var fakeLeadRepository: FakeLeadRepository
+    private lateinit var fakeLeadMasterDao: ContactRingtoneSyncTest.FakeLeadMasterDao
+    private lateinit var fakeLeadStatusDao: ContactRingtoneSyncTest.FakeLeadStatusDao
     private lateinit var fakeCallRepository: FakeCallRepository
     private lateinit var fakeSimRepository: FakeSimRepository
     private lateinit var fakeRingtoneController: FakeRingtoneController
@@ -46,7 +55,21 @@ class CallSessionManagerTest {
     fun setUp() {
         val fakeContext = createFakeContext()
         fakePersonRepository = FakePersonRepository()
-        fakeLeadRepository = FakeLeadRepository()
+        fakeLeadMasterDao = ContactRingtoneSyncTest.FakeLeadMasterDao()
+        fakeLeadStatusDao = ContactRingtoneSyncTest.FakeLeadStatusDao().apply {
+            statuses.addAll(
+                listOf(
+                    LeadStatusEntity(id = 1L, name = "HOT"),
+                    LeadStatusEntity(id = 2L, name = "WARM"),
+                    LeadStatusEntity(id = 3L, name = "COLD")
+                )
+            )
+        }
+        val fakeSyncManager = ContactRingtoneSyncManager(
+            context = fakeContext,
+            mediaStoreRingtoneExporter = MediaStoreRingtoneExporter(fakeContext, ContactRingtoneSyncTest.FakeRingtoneRepository()),
+            leadStatusDao = fakeLeadStatusDao
+        )
         fakeCallRepository = FakeCallRepository()
         fakeSimRepository = FakeSimRepository(fakeContext)
         fakeRingtoneController = FakeRingtoneController(fakeContext)
@@ -62,7 +85,6 @@ class CallSessionManagerTest {
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepository,
-            leadRepository = fakeLeadRepository,
             callRepository = fakeCallRepository,
             simRepository = fakeSimRepository,
             ringtoneController = fakeRingtoneController,
@@ -74,7 +96,9 @@ class CallSessionManagerTest {
             contactsProvider = com.example.callog.data.provider.ContactsProvider(fakeContext),
             dialerRoleManager = fakeDialerRoleManager,
             callRecordingController = FakeCallRecordingController(),
-            recordingRepository = FakeRecordingRepository()
+            recordingRepository = FakeRecordingRepository(),
+            contactRingtoneSyncManager = fakeSyncManager,
+            leadMasterDao = fakeLeadMasterDao
         )
 
         callSessionManager.registerTelecomController(fakeController)
@@ -102,13 +126,14 @@ class CallSessionManagerTest {
         fakePersonRepository.people["9876543210"] = person
         fakePersonRepository.peopleById["P101"] = person
 
-        val lead = Lead(
-            id = "L101",
-            personId = "P101",
-            status = LeadStatus.HOT,
-            priority = LeadPriority.URGENT
+        fakeLeadMasterDao.leads.add(
+            LeadMasterEntity(
+                id = 101L,
+                leadName = "Rahul Sharma",
+                normalizedMobile = "9876543210",
+                fkLeadStatus = 1L
+            )
         )
-        fakeLeadRepository.leads["P101"] = lead
 
         // Simulate incoming call from Telecom
         callSessionManager.onTelecomCallAdded(
@@ -133,7 +158,7 @@ class CallSessionManagerTest {
         assertEquals("Rahul Sharma", active?.callerDisplayName)
         assertEquals("Apex Solutions", active?.companyName)
         assertEquals(LeadStatus.HOT, active?.crmStatus)
-        assertEquals(LeadPriority.URGENT, active?.priority)
+        assertEquals(LeadPriority.MEDIUM, active?.priority)
 
         // Verify Ringtone started for incoming ringing call
         assertTrue(fakeRingtoneController.started)
@@ -602,7 +627,14 @@ class CallSessionManagerTest {
         fakePersonRepository.people["18005551234"] = person
         fakePersonRepository.people["8005551234"] = person
         fakePersonRepository.peopleById["P_FAST"] = person
-        fakeLeadRepository.leads["P_FAST"] = Lead(id = "L_FAST", personId = "P_FAST", status = LeadStatus.HOT)
+        fakeLeadMasterDao.leads.add(
+            LeadMasterEntity(
+                id = 201L,
+                leadName = "High Intent Buyer",
+                normalizedMobile = "8005551234",
+                fkLeadStatus = 1L
+            )
+        )
 
         callSessionManager.onTelecomCallAdded(
             callId = "call_fast_crm",
@@ -678,8 +710,12 @@ class CallSessionManagerTest {
         val personB = Person(id = "PB", displayName = "Person B", phoneNumbers = listOf(PhoneNumber("PNB", "PB", "222", "222")))
         fakePersonRepository.people["111"] = personA
         fakePersonRepository.people["222"] = personB
-        fakeLeadRepository.leads["PA"] = Lead(id = "LA", personId = "PA", status = LeadStatus.HOT)
-        fakeLeadRepository.leads["PB"] = Lead(id = "LB", personId = "PB", status = LeadStatus.COLD)
+        fakeLeadMasterDao.leads.add(
+            LeadMasterEntity(id = 301L, leadName = "Person A", normalizedMobile = "111", fkLeadStatus = 1L)
+        )
+        fakeLeadMasterDao.leads.add(
+            LeadMasterEntity(id = 302L, leadName = "Person B", normalizedMobile = "222", fkLeadStatus = 3L)
+        )
 
         // First call arrives
         callSessionManager.onTelecomCallAdded("call_A", "111", "Person A", CallDirection.INCOMING, CallState.RINGING, CallCapabilities(), null, null)
@@ -811,23 +847,119 @@ class CallSessionManagerTest {
             Result.success(Person(id = "p1", displayName = name, companyName = company, notes = notes, phoneNumbers = listOf(PhoneNumber("pn1", "p1", phone, phone))))
     }
 
-    class FakeLeadRepository : LeadRepository {
-        val leads = mutableMapOf<String, Lead>()
+    class FakeLeadMasterRepository : LeadMasterRepository {
+        val leads = mutableListOf<LeadMasterEntity>()
+        val notes = mutableListOf<LeadNoteEntity>()
+        val tasks = mutableListOf<LeadTaskEntity>()
 
-        override fun getLeadForPersonFlow(personId: String): Flow<Lead?> = flowOf(leads[personId])
-        override suspend fun getLeadForPerson(personId: String): Lead? = leads[personId]
-        override suspend fun getLeadById(id: String): Lead? = leads.values.find { it.id == id }
-        override fun getAllLeadsFlow(): Flow<List<Lead>> = flowOf(leads.values.toList())
-        override suspend fun getAllLeads(): List<Lead> = leads.values.toList()
-        override suspend fun saveLead(lead: Lead) { leads[lead.personId] = lead }
-        override suspend fun getOrCreateLeadForPerson(personId: String): Lead =
-            leads.getOrPut(personId) { Lead("L_$personId", personId) }
-        override suspend fun updateLeadStatus(personId: String, status: LeadStatus) {}
-        override suspend fun updateLeadPriority(personId: String, priority: LeadPriority) {}
-        override suspend fun updateLeadNotes(personId: String, notes: String) {}
-        override suspend fun updateLeadFeedback(personId: String, feedback: String, rating: Int?) {}
-        override suspend fun updateLeadFollowUp(personId: String, nextFollowUpAt: Long?) {}
-        override suspend fun archiveLead(personId: String) {}
+        override fun observeLookups(): Flow<CrmLookups> = flowOf(CrmLookups())
+        override fun observeAllLeads(): Flow<List<LeadMasterSummary>> = flowOf(emptyList())
+        override fun observeLeadProfileById(leadId: Long): Flow<LeadMasterProfile?> = flowOf(null)
+        override fun observeLeadProfileByPhone(rawPhone: String): Flow<LeadMasterProfile?> = flowOf(null)
+        override fun observeAllTasks(): Flow<List<LeadTaskWithLead>> = flowOf(emptyList())
+        override fun observeAllConsultations(): Flow<List<LeadConsultationWithLead>> = flowOf(emptyList())
+        override suspend fun findLeadByPhone(rawPhone: String): LeadMasterEntity? {
+            val norm = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(rawPhone)
+            return leads.find { it.normalizedMobile == norm }
+        }
+        override suspend fun getLeadById(leadId: Long): LeadMasterEntity? = leads.find { it.id == leadId }
+        override suspend fun searchLeads(query: String): List<LeadMasterSummary> = emptyList()
+        override suspend fun createLead(
+            name: String,
+            rawPhone: String,
+            stageId: Long?,
+            statusId: Long?,
+            sourceName: String?,
+            sourceId: Long?,
+            salesOwnerId: String?,
+            presalesOwnerId: String?
+        ): Result<LeadMasterEntity> {
+            val entity = LeadMasterEntity(
+                id = (leads.size + 1).toLong(),
+                leadName = name,
+                normalizedMobile = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(rawPhone),
+                fkLeadStage = stageId,
+                fkLeadStatus = statusId,
+                leadSource = sourceName
+            )
+            leads.add(entity)
+            return Result.success(entity)
+        }
+        override suspend fun updateLeadStage(leadId: Long, newStageId: Long): Result<Unit> = Result.success(Unit)
+        override suspend fun updateLeadStatus(leadId: Long, newStatusId: Long): Result<Unit> = Result.success(Unit)
+        override suspend fun updateLeadOwners(leadId: Long, presalesOwnerId: String?, salesOwnerId: String?): Result<Unit> = Result.success(Unit)
+        override suspend fun updateLeadNextAction(leadId: Long, nextActionId: Long?, nextActionAtIso: String?): Result<Unit> = Result.success(Unit)
+        override suspend fun updateLeadMilestones(
+            leadId: Long,
+            requirementCaptured: Boolean?,
+            optionsShared: Boolean?,
+            visitScheduledAtIso: String?,
+            visitStatus: Boolean?
+        ): Result<Unit> = Result.success(Unit)
+        override suspend fun recordCallTouchpoint(rawPhone: String, callTimestampIso: String) {}
+        override suspend fun recordWhatsAppTouchpoint(rawPhone: String, timestampIso: String) {}
+        override suspend fun addNote(
+            leadId: Long,
+            noteText: String,
+            authorName: String,
+            authorRole: String
+        ): Result<LeadNoteEntity> {
+            val note = LeadNoteEntity(
+                id = (notes.size + 1).toLong(),
+                leadId = leadId,
+                noteText = noteText,
+                authorName = authorName,
+                authorRole = authorRole
+            )
+            notes.add(note)
+            return Result.success(note)
+        }
+        override suspend fun createTask(
+            leadId: Long,
+            title: String,
+            taskType: String,
+            dueAtIso: String,
+            assigneeId: String?
+        ): Result<LeadTaskEntity> {
+            val task = LeadTaskEntity(
+                id = (tasks.size + 1).toLong(),
+                leadId = leadId,
+                title = title,
+                taskType = taskType,
+                dueAt = dueAtIso,
+                fkAssignee = assigneeId
+            )
+            tasks.add(task)
+            return Result.success(task)
+        }
+        override suspend fun toggleTaskCompletion(taskId: Long, completed: Boolean, outcome: String, completedByName: String): Result<Unit> = Result.success(Unit)
+        override suspend fun scheduleConsultation(
+            leadId: Long,
+            scheduledAtIso: String,
+            durationMinutes: Int,
+            mode: String,
+            location: String,
+            consultantId: String?,
+            createdByName: String
+        ): Result<LeadConsultationEntity> = Result.success(
+            LeadConsultationEntity(id = 1L, leadId = leadId, scheduledAt = scheduledAtIso)
+        )
+        override suspend fun updateConsultationOutcome(consultationId: Long, status: String, outcome: String): Result<Unit> = Result.success(Unit)
+        override suspend fun saveRequirement(
+            leadId: Long,
+            localityText: String,
+            bhkText: String,
+            budgetMinLakhs: Double?,
+            budgetMaxLakhs: Double?,
+            possession: String?,
+            carpetMin: Double?,
+            carpetMax: Double?,
+            notes: String?,
+            capturedByName: String
+        ): Result<LeadRequirementEntity> = Result.success(
+            LeadRequirementEntity(id = 1L, leadId = leadId, localityText = localityText, bhkText = bhkText)
+        )
+        override suspend fun syncAllCrmData(forceFull: Boolean): Result<Int> = Result.success(0)
     }
 
     class FakeCallRepository : CallRepository {
@@ -1023,6 +1155,7 @@ class CallSessionManagerTest {
         override suspend fun getLatestCallsForPerson(personId: String, limit: Int): List<com.example.callog.data.local.entity.CallEntity> = emptyList()
         override suspend fun updatePersonIdForNumber(number: String, personId: String) {}
         override suspend fun reassignCallsPersonId(oldPersonId: String, newPersonId: String) {}
+        override suspend fun clearAllPersonIds() {}
     }
 
     class FakeSalesCallDao : com.example.callog.data.local.dao.SalesCallDao {
@@ -1042,6 +1175,9 @@ class CallSessionManagerTest {
 
         override suspend fun getSalesCallByCallId(callId: Long): com.example.callog.data.local.entity.SalesCallEntity? =
             insertedSalesCalls.find { it.callId == callId }
+
+        override suspend fun getSalesCallBySalespersonAndCallId(salespersonPhone: String, callId: Long): com.example.callog.data.local.entity.SalesCallEntity? =
+            insertedSalesCalls.find { it.salespersonPhone == salespersonPhone && it.callId == callId }
 
         override fun getSalesCallsBySalesperson(phone: String): Flow<List<com.example.callog.data.local.entity.SalesCallEntity>> =
             flowOf(insertedSalesCalls.filter { it.salespersonPhone == phone })

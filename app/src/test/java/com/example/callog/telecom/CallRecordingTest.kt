@@ -40,7 +40,7 @@ class CallRecordingTest {
 
     private lateinit var callSessionManager: CallSessionManager
     private lateinit var fakePersonRepo: CallSessionManagerTest.FakePersonRepository
-    private lateinit var fakeLeadRepo: CallSessionManagerTest.FakeLeadRepository
+    private lateinit var fakeLeadMasterRepo: CallSessionManagerTest.FakeLeadMasterRepository
     private lateinit var fakeCallRepo: CallSessionManagerTest.FakeCallRepository
     private lateinit var fakeSimRepo: CallSessionManagerTest.FakeSimRepository
     private lateinit var fakeRingtoneCtrl: CallSessionManagerTest.FakeRingtoneController
@@ -69,7 +69,7 @@ class CallRecordingTest {
 
         fakeContext = createFakeContext()
         fakePersonRepo = CallSessionManagerTest.FakePersonRepository()
-        fakeLeadRepo = CallSessionManagerTest.FakeLeadRepository()
+        fakeLeadMasterRepo = CallSessionManagerTest.FakeLeadMasterRepository()
         fakeCallRepo = CallSessionManagerTest.FakeCallRepository()
         fakeSimRepo = CallSessionManagerTest.FakeSimRepository(fakeContext)
         fakeRingtoneCtrl = CallSessionManagerTest.FakeRingtoneController(fakeContext)
@@ -84,7 +84,6 @@ class CallRecordingTest {
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepo,
-            leadRepository = fakeLeadRepo,
             callRepository = fakeCallRepo,
             simRepository = fakeSimRepo,
             ringtoneController = fakeRingtoneCtrl,
@@ -219,7 +218,6 @@ class CallRecordingTest {
         val csm = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepo,
-            leadRepository = fakeLeadRepo,
             callRepository = fakeCallRepo,
             simRepository = fakeSimRepo,
             ringtoneController = fakeRingtoneCtrl,
@@ -265,7 +263,7 @@ class CallRecordingTest {
 
         val viewModel = CallSessionViewModel(
             callSessionManager = callSessionManager,
-            leadRepository = fakeLeadRepo,
+            leadMasterRepository = fakeLeadMasterRepo,
             callRepository = fakeCallRepo,
             callSimulatorManager = fakeSimulatorManager
         )
@@ -313,7 +311,6 @@ class CallRecordingTest {
         val csm = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepo,
-            leadRepository = fakeLeadRepo,
             callRepository = fakeCallRepo,
             simRepository = fakeSimRepo,
             ringtoneController = fakeRingtoneCtrl,

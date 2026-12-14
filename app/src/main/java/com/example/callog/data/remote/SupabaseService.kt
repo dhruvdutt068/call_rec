@@ -11,6 +11,7 @@ import com.example.callog.domain.model.SupabaseConfig
 import com.example.callog.domain.model.UserProfileDto
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.MemoryCodeVerifierCache
 import io.github.jan.supabase.auth.MemorySessionManager
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.createSupabaseClient
@@ -57,6 +58,7 @@ class SupabaseService @Inject constructor(
                     // Fallback to in-memory session storage in non-Android JVM unit tests
                     if (!isAndroidRuntime()) {
                         sessionManager = MemorySessionManager()
+                        codeVerifierCache = MemoryCodeVerifierCache()
                     }
                 }
                 install(Postgrest)
@@ -76,6 +78,68 @@ class SupabaseService @Inject constructor(
     }
 
     fun getAuth(): Auth = getClient().auth
+
+    internal suspend fun resolveTenant(): SupabaseTenant? {
+        val client = getClient()
+        val userId = checkNotNull(client.auth.currentSessionOrNull()?.user?.id) {
+            "Sign in before syncing company data."
+        }
+        val id = client.postgrest.rpc(SupabaseDefaults.RPC_APP_TENANT_ID).decodeAs<String?>()
+        check(userId == getAuth().currentSessionOrNull()?.user?.id) { "Account changed during sync." }
+        return id?.let { SupabaseTenant(userId, it) }
+    }
+
+    suspend fun listMyOrganizations(): Result<List<com.example.callog.domain.model.OrganizationMembership>> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val client = getClient()
+            val userId = checkNotNull(client.auth.currentSessionOrNull()?.user?.id) {
+                "Sign in before listing organizations."
+            }
+            val rows = client.postgrest
+                .rpc(SupabaseDefaults.RPC_LIST_MY_ORGANIZATIONS)
+                .decodeAs<List<com.example.callog.domain.model.SupabaseOrganizationMembershipDto>>()
+            check(userId == getAuth().currentSessionOrNull()?.user?.id) { "Account changed while loading organizations." }
+            Result.success(rows.map { it.toDomain() })
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed listing organizations via RPC: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setActiveTenant(targetTenantId: String): Result<com.example.callog.domain.model.OrganizationMembership> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val client = getClient()
+            val userId = checkNotNull(client.auth.currentSessionOrNull()?.user?.id) {
+                "Sign in before switching organizations."
+            }
+            require(targetTenantId.isNotBlank()) { "Target organization ID is required." }
+            val updated = client.postgrest
+                .rpc(
+                    function = SupabaseDefaults.RPC_SET_ACTIVE_TENANT,
+                    parameters = mapOf("p_tenant_id" to targetTenantId)
+                )
+                .decodeAs<com.example.callog.domain.model.SupabaseOrganizationMembershipDto>()
+            check(userId == getAuth().currentSessionOrNull()?.user?.id) { "Account changed while switching organizations." }
+            check(updated.tenantId == targetTenantId) { "Server returned unexpected organization after switch." }
+            Result.success(updated.toDomain())
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed switching active organization to $targetTenantId: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun clientFor(tenant: SupabaseTenant): SupabaseClient = getClient().also {
+        tenant.checkAccount(it.auth.currentSessionOrNull()?.user?.id)
+    }
+
+    private suspend fun resolveOrCheckTenant(explicitTenant: SupabaseTenant?): SupabaseTenant {
+        return if (explicitTenant != null) {
+            explicitTenant.checkAccount(getAuth().currentSessionOrNull()?.user?.id)
+            explicitTenant
+        } else {
+            checkNotNull(resolveTenant()) { "No company assigned by Supabase." }
+        }
+    }
 
     suspend fun fetchUserProfile(userId: String): Result<UserProfileDto?> = withContext(Dispatchers.IO) {
         return@withContext try {
@@ -126,11 +190,8 @@ class SupabaseService @Inject constructor(
                 )
             }
 
-            // Test connectivity using the centralized SupabaseClient instance
-            getClient().from(SupabaseDefaults.TABLE_SALES_CALLS)
-                .select {
-                    limit(1)
-                }
+            // Avoid downloading an arbitrary production call to test connectivity.
+            checkNotNull(resolveTenant()) { "No company assigned by Supabase." }
 
             Result.success(Unit)
         } catch (e: Exception) {
@@ -139,9 +200,13 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun syncSalesCalls(calls: List<SalesCallEntity>): Result<Unit> = withContext(Dispatchers.IO) {
+    internal suspend fun syncSalesCalls(
+        tenant: SupabaseTenant,
+        calls: List<SalesCallEntity>
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
             val supabaseCalls = calls.map { entity ->
+                tenant.checkWrite(entity.tenantId, SupabaseDefaults.TABLE_SALES_CALLS)
                 SupabaseSalesCall(
                     salespersonPhone = FirestoreRepositoryImpl.normalizePhoneNumber(entity.salespersonPhone),
                     salespersonName = entity.salespersonName,
@@ -151,21 +216,23 @@ class SupabaseService @Inject constructor(
                     callId = entity.callId,
                     duration = entity.duration,
                     createdAt = toUtcIsoString(entity.createdAt),
-                    personId = entity.personId
+                    personId = entity.personId,
+                    tenantId = tenant.tenantId
                 )
-            }.distinctBy { "${it.salespersonPhone}_${it.callId}" }
+            }.distinctBy { "${it.tenantId}_${it.salespersonPhone}_${it.callId}" }
 
             Log.i(TAG, "Syncing ${supabaseCalls.size} calls to Supabase in chunks (${getActiveConfig().url})...")
-            
+
             val chunkSize = 100
             val chunks = supabaseCalls.chunked(chunkSize)
             chunks.forEachIndexed { index, chunk ->
                 Log.d("SUPABASE", "Uploading chunk ${index + 1}/${chunks.size} (${chunk.size} calls) to Supabase")
-                getClient().from(SupabaseDefaults.TABLE_SALES_CALLS).upsert(chunk) {
-                    onConflict = "${Fields.SALESPERSON_PHONE},${Fields.CALL_ID}"
+                clientFor(tenant).from(SupabaseDefaults.TABLE_SALES_CALLS).upsert(chunk) {
+                    onConflict = SupabaseTenant.SALES_CALL_CONFLICT
                 }
+                clientFor(tenant)
             }
-            
+
             Log.d("SUPABASE", "Upsert of all ${supabaseCalls.size} calls completed successfully.")
             Result.success(Unit)
         } catch (e: Exception) {
@@ -200,20 +267,29 @@ class SupabaseService @Inject constructor(
         return sdf.format(java.util.Date(epochMillis))
     }
 
-    suspend fun syncPeople(people: List<com.example.callog.data.local.entity.PersonEntity>): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun syncPeople(
+        people: List<com.example.callog.data.local.entity.PersonEntity>,
+        explicitTenant: SupabaseTenant? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
+            val tenant = resolveOrCheckTenant(explicitTenant)
             val supabasePeople = people.distinctBy { it.id }.map {
+                tenant.checkWrite(it.tenantId, SupabaseDefaults.TABLE_PEOPLE)
                 com.example.callog.data.remote.model.SupabasePerson(
                     id = it.id,
                     displayName = it.displayName,
                     companyName = it.companyName,
                     notes = it.notes,
                     createdAt = formatTimestamp(it.createdAt),
-                    updatedAt = formatTimestamp(it.updatedAt)
+                    updatedAt = formatTimestamp(it.updatedAt),
+                    tenantId = tenant.tenantId
                 )
             }
-            getClient().from(SupabaseDefaults.TABLE_PEOPLE).upsert(supabasePeople) {
-                onConflict = Fields.ID
+            if (supabasePeople.isNotEmpty()) {
+                clientFor(tenant).from(SupabaseDefaults.TABLE_PEOPLE).upsert(supabasePeople) {
+                    onConflict = Fields.ID
+                }
+                clientFor(tenant)
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -222,9 +298,14 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun syncPhoneNumbers(numbers: List<com.example.callog.data.local.entity.PhoneNumberEntity>): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun syncPhoneNumbers(
+        numbers: List<com.example.callog.data.local.entity.PhoneNumberEntity>,
+        explicitTenant: SupabaseTenant? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
+            val tenant = resolveOrCheckTenant(explicitTenant)
             val supabaseNumbers = numbers.mapNotNull {
+                tenant.checkWrite(it.tenantId, SupabaseDefaults.TABLE_PHONE_NUMBERS)
                 val norm = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(it.normalizedNumber.ifBlank { it.phoneNumber })
                 if (norm.isBlank()) null
                 else com.example.callog.data.remote.model.SupabasePhoneNumber(
@@ -234,14 +315,16 @@ class SupabaseService @Inject constructor(
                     normalizedNumber = norm,
                     phoneType = it.phoneType,
                     isPrimary = it.isPrimary,
-                    createdAt = formatTimestamp(it.createdAt)
+                    createdAt = formatTimestamp(it.createdAt),
+                    tenantId = tenant.tenantId
                 )
             }.distinctBy { it.normalizedNumber }
 
             if (supabaseNumbers.isNotEmpty()) {
-                getClient().from(SupabaseDefaults.TABLE_PHONE_NUMBERS).upsert(supabaseNumbers) {
-                    onConflict = Fields.NORMALIZED_NUMBER
+                clientFor(tenant).from(SupabaseDefaults.TABLE_PHONE_NUMBERS).upsert(supabaseNumbers) {
+                    onConflict = SupabaseTenant.PHONE_CONFLICT
                 }
+                clientFor(tenant)
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -250,9 +333,14 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun syncContactAliases(aliases: List<com.example.callog.data.local.entity.ContactAliasEntity>): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun syncContactAliases(
+        aliases: List<com.example.callog.data.local.entity.ContactAliasEntity>,
+        explicitTenant: SupabaseTenant? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
+            val tenant = resolveOrCheckTenant(explicitTenant)
             val supabaseAliases = aliases.mapNotNull {
+                tenant.checkWrite(it.tenantId, SupabaseDefaults.TABLE_CONTACT_ALIASES)
                 val norm = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(it.normalizedNumber.ifBlank { it.phoneNumber })
                 if (norm.isBlank()) null
                 else com.example.callog.data.remote.model.SupabaseContactAlias(
@@ -263,14 +351,16 @@ class SupabaseService @Inject constructor(
                     aliasName = it.aliasName,
                     phoneNumber = it.phoneNumber,
                     normalizedNumber = norm,
-                    createdAt = formatTimestamp(it.createdAt)
+                    createdAt = formatTimestamp(it.createdAt),
+                    tenantId = tenant.tenantId
                 )
             }.distinctBy { "${it.deviceId}_${it.normalizedNumber}" }
 
             if (supabaseAliases.isNotEmpty()) {
-                getClient().from(SupabaseDefaults.TABLE_CONTACT_ALIASES).upsert(supabaseAliases) {
-                    onConflict = "${Fields.DEVICE_ID},${Fields.NORMALIZED_NUMBER}"
+                clientFor(tenant).from(SupabaseDefaults.TABLE_CONTACT_ALIASES).upsert(supabaseAliases) {
+                    onConflict = SupabaseTenant.ALIAS_CONFLICT
                 }
+                clientFor(tenant)
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -279,9 +369,14 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun syncDevices(devices: List<com.example.callog.data.local.entity.DeviceEntity>): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun syncDevices(
+        devices: List<com.example.callog.data.local.entity.DeviceEntity>,
+        explicitTenant: SupabaseTenant? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
+            val tenant = resolveOrCheckTenant(explicitTenant)
             val supabaseDevices = devices.map {
+                tenant.checkWrite(it.tenantId, SupabaseDefaults.TABLE_DEVICES)
                 com.example.callog.data.remote.model.SupabaseDevice(
                     id = it.id,
                     deviceName = it.deviceName,
@@ -289,11 +384,15 @@ class SupabaseService @Inject constructor(
                     deviceIdentifier = it.deviceIdentifier,
                     createdAt = formatTimestamp(it.createdAt),
                     updatedAt = formatTimestamp(it.updatedAt),
-                    lastSyncAt = it.lastSyncAt?.let { ts -> formatTimestamp(ts) }
+                    lastSyncAt = it.lastSyncAt?.let { ts -> formatTimestamp(ts) },
+                    tenantId = tenant.tenantId
                 )
-            }
-            getClient().from(SupabaseDefaults.TABLE_DEVICES).upsert(supabaseDevices) {
-                onConflict = Fields.ID
+            }.distinctBy { it.deviceIdentifier }
+            if (supabaseDevices.isNotEmpty()) {
+                clientFor(tenant).from(SupabaseDefaults.TABLE_DEVICES).upsert(supabaseDevices) {
+                    onConflict = SupabaseTenant.DEVICE_CONFLICT
+                }
+                clientFor(tenant)
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -302,79 +401,16 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    private fun sanitizeLeadStatusForDb(status: String?): String {
-        return when (status?.trim()?.uppercase()) {
-            "HOT" -> "HOT"
-            "WARM" -> "WARM"
-            "COLD" -> "COLD"
-            else -> "UNKNOWN"
-        }
-    }
-
-    private fun sanitizeLeadPriorityForDb(priority: String?): String {
-        return when (priority?.trim()?.uppercase()) {
-            "LOW" -> "LOW"
-            "HIGH" -> "HIGH"
-            "URGENT" -> "URGENT"
-            else -> "MEDIUM"
-        }
-    }
-
-    suspend fun syncLeads(leads: List<com.example.callog.data.local.entity.LeadEntity>): Result<Unit> = withContext(Dispatchers.IO) {
-        if (leads.isEmpty()) return@withContext Result.success(Unit)
+    suspend fun fetchGlobalPeople(explicitTenant: SupabaseTenant? = null): Result<List<com.example.callog.data.remote.model.SupabasePerson>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val supabaseLeads = leads.distinctBy { it.id }.map {
-                com.example.callog.data.remote.model.SupabaseLead(
-                    id = it.id,
-                    personId = it.personId,
-                    status = sanitizeLeadStatusForDb(it.status),
-                    priority = sanitizeLeadPriorityForDb(it.priority),
-                    feedback = it.feedback,
-                    feedbackRating = it.feedbackRating,
-                    notes = it.notes,
-                    ownerId = it.ownerId,
-                    source = it.source.uppercase(),
-                    nextFollowUpAt = it.nextFollowUpAt?.let { ts -> formatTimestamp(ts) },
-                    isArchived = it.isArchived,
-                    archivedAt = it.archivedAt?.let { ts -> formatTimestamp(ts) },
-                    createdAt = formatTimestamp(it.createdAt),
-                    updatedAt = formatTimestamp(it.updatedAt)
-                )
-            }
-            getClient().from(SupabaseDefaults.TABLE_LEADS).upsert(supabaseLeads) {
-                onConflict = Fields.ID
-            }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error syncing leads to Supabase", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun updateLeadStatusInSupabase(leadId: String, status: String, updatedAt: Long): Result<Unit> = withContext(Dispatchers.IO) {
-        return@withContext try {
-            getClient().from(SupabaseDefaults.TABLE_LEADS).update(
-                mapOf(
-                    Fields.STATUS to sanitizeLeadStatusForDb(status),
-                    Fields.UPDATED_AT to formatTimestamp(updatedAt)
-                )
-            ) {
-                filter {
-                    eq(Fields.ID, leadId)
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val people = clientFor(tenant).from(SupabaseDefaults.TABLE_PEOPLE)
+                .select {
+                    filter { eq(Fields.TENANT_ID, tenant.tenantId) }
                 }
-            }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error updating lead status in Supabase for $leadId", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun fetchGlobalPeople(): Result<List<com.example.callog.data.remote.model.SupabasePerson>> = withContext(Dispatchers.IO) {
-        return@withContext try {
-            val people = getClient().from(SupabaseDefaults.TABLE_PEOPLE)
-                .select()
                 .decodeList<com.example.callog.data.remote.model.SupabasePerson>()
+            clientFor(tenant)
+            people.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_PEOPLE) }
             Result.success(people)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching global people from Supabase", e)
@@ -382,11 +418,16 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchGlobalPhoneNumbers(): Result<List<com.example.callog.data.remote.model.SupabasePhoneNumber>> = withContext(Dispatchers.IO) {
+    suspend fun fetchGlobalPhoneNumbers(explicitTenant: SupabaseTenant? = null): Result<List<com.example.callog.data.remote.model.SupabasePhoneNumber>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val numbers = getClient().from(SupabaseDefaults.TABLE_PHONE_NUMBERS)
-                .select()
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val numbers = clientFor(tenant).from(SupabaseDefaults.TABLE_PHONE_NUMBERS)
+                .select {
+                    filter { eq(Fields.TENANT_ID, tenant.tenantId) }
+                }
                 .decodeList<com.example.callog.data.remote.model.SupabasePhoneNumber>()
+            clientFor(tenant)
+            numbers.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_PHONE_NUMBERS) }
             Result.success(numbers)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching global phone numbers from Supabase", e)
@@ -394,11 +435,16 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchGlobalContactAliases(): Result<List<com.example.callog.data.remote.model.SupabaseContactAlias>> = withContext(Dispatchers.IO) {
+    suspend fun fetchGlobalContactAliases(explicitTenant: SupabaseTenant? = null): Result<List<com.example.callog.data.remote.model.SupabaseContactAlias>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val aliases = getClient().from(SupabaseDefaults.TABLE_CONTACT_ALIASES)
-                .select()
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val aliases = clientFor(tenant).from(SupabaseDefaults.TABLE_CONTACT_ALIASES)
+                .select {
+                    filter { eq(Fields.TENANT_ID, tenant.tenantId) }
+                }
                 .decodeList<com.example.callog.data.remote.model.SupabaseContactAlias>()
+            clientFor(tenant)
+            aliases.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_CONTACT_ALIASES) }
             Result.success(aliases)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching global contact aliases from Supabase", e)
@@ -406,11 +452,16 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchGlobalDevices(): Result<List<com.example.callog.data.remote.model.SupabaseDevice>> = withContext(Dispatchers.IO) {
+    suspend fun fetchGlobalDevices(explicitTenant: SupabaseTenant? = null): Result<List<com.example.callog.data.remote.model.SupabaseDevice>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val devices = getClient().from(SupabaseDefaults.TABLE_DEVICES)
-                .select()
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val devices = clientFor(tenant).from(SupabaseDefaults.TABLE_DEVICES)
+                .select {
+                    filter { eq(Fields.TENANT_ID, tenant.tenantId) }
+                }
                 .decodeList<com.example.callog.data.remote.model.SupabaseDevice>()
+            clientFor(tenant)
+            devices.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_DEVICES) }
             Result.success(devices)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching global devices from Supabase", e)
@@ -418,45 +469,23 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchGlobalLeads(): Result<List<com.example.callog.data.remote.model.SupabaseLead>> = withContext(Dispatchers.IO) {
+    suspend fun fetchDeviceByIdentifier(
+        identifier: String,
+        explicitTenant: SupabaseTenant? = null
+    ): Result<com.example.callog.data.remote.model.SupabaseDevice?> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val leads = getClient().from(SupabaseDefaults.TABLE_LEADS)
-                .select()
-                .decodeList<com.example.callog.data.remote.model.SupabaseLead>()
-            Result.success(leads)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error fetching global leads from Supabase", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun fetchLeadByPersonId(personId: String): Result<com.example.callog.data.remote.model.SupabaseLead?> = withContext(Dispatchers.IO) {
-        return@withContext try {
-            val leads = getClient().from(SupabaseDefaults.TABLE_LEADS)
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val devices = clientFor(tenant).from(SupabaseDefaults.TABLE_DEVICES)
                 .select {
                     filter {
-                        eq(Fields.PERSON_ID, personId)
-                    }
-                    limit(1)
-                }
-                .decodeList<com.example.callog.data.remote.model.SupabaseLead>()
-            Result.success(leads.firstOrNull())
-        } catch (e: Exception) {
-            Log.e(TAG, "Error fetching lead by personId from Supabase", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun fetchDeviceByIdentifier(identifier: String): Result<com.example.callog.data.remote.model.SupabaseDevice?> = withContext(Dispatchers.IO) {
-        return@withContext try {
-            val devices = getClient().from(SupabaseDefaults.TABLE_DEVICES)
-                .select {
-                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
                         eq(Fields.DEVICE_IDENTIFIER, identifier)
                     }
                     limit(1)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseDevice>()
+            clientFor(tenant)
+            devices.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_DEVICES) }
             Result.success(devices.firstOrNull())
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching device by identifier from Supabase", e)
@@ -464,10 +493,18 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun insertDevice(device: com.example.callog.data.remote.model.SupabaseDevice): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun insertDevice(
+        device: com.example.callog.data.remote.model.SupabaseDevice,
+        explicitTenant: SupabaseTenant? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
-            getClient().from(SupabaseDefaults.TABLE_DEVICES)
-                .upsert(device)
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val scoped = device.copy(tenantId = tenant.tenantId)
+            clientFor(tenant).from(SupabaseDefaults.TABLE_DEVICES)
+                .upsert(scoped) {
+                    onConflict = SupabaseTenant.DEVICE_CONFLICT
+                }
+            clientFor(tenant)
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error upserting device to Supabase", e)
@@ -480,33 +517,39 @@ class SupabaseService @Inject constructor(
         phone: String,
         normalizedPhone: String,
         company: String? = null,
-        notes: String? = null
+        notes: String? = null,
+        explicitTenant: SupabaseTenant? = null
     ): Result<com.example.callog.data.remote.model.SupabasePerson> = withContext(Dispatchers.IO) {
         return@withContext try {
+            val tenant = resolveOrCheckTenant(explicitTenant)
             val norm = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(if (normalizedPhone.isNotBlank()) normalizedPhone else phone)
-            val client = getClient()
+            val client = clientFor(tenant)
             val now = formatTimestamp(System.currentTimeMillis())
 
             if (norm.isNotBlank()) {
                 val existingPhones = client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS)
                     .select {
                         filter {
+                            eq(Fields.TENANT_ID, tenant.tenantId)
                             eq(Fields.NORMALIZED_NUMBER, norm)
                         }
                         limit(1)
                     }
                     .decodeList<com.example.callog.data.remote.model.SupabasePhoneNumber>()
+                existingPhones.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_PHONE_NUMBERS) }
 
                 if (existingPhones.isNotEmpty()) {
                     val existingPersonId = existingPhones.first().personId
                     val existingPeople = client.from(SupabaseDefaults.TABLE_PEOPLE)
                         .select {
                             filter {
+                                eq(Fields.TENANT_ID, tenant.tenantId)
                                 eq(Fields.ID, existingPersonId)
                             }
                             limit(1)
                         }
                         .decodeList<com.example.callog.data.remote.model.SupabasePerson>()
+                    existingPeople.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_PEOPLE) }
 
                     if (existingPeople.isNotEmpty()) {
                         val existing = existingPeople.first()
@@ -514,9 +557,11 @@ class SupabaseService @Inject constructor(
                             displayName = if (existing.displayName.isBlank() || existing.displayName == "Unknown Contact") name.trim() else existing.displayName,
                             companyName = company?.trim()?.ifBlank { null } ?: existing.companyName,
                             notes = notes?.trim()?.ifBlank { null } ?: existing.notes,
-                            updatedAt = now
+                            updatedAt = now,
+                            tenantId = tenant.tenantId
                         )
-                        client.from(SupabaseDefaults.TABLE_PEOPLE).upsert(updated) { onConflict = Fields.ID }
+                        clientFor(tenant).from(SupabaseDefaults.TABLE_PEOPLE).upsert(updated) { onConflict = Fields.ID }
+                        clientFor(tenant)
                         Log.i(TAG, "Reused existing canonical person ${existing.id} for phone ${com.example.callog.core.utils.PhoneNumberNormalizer.mask(phone)}")
                         return@withContext Result.success(updated)
                     }
@@ -530,9 +575,10 @@ class SupabaseService @Inject constructor(
                 companyName = company?.trim()?.ifBlank { null },
                 notes = notes?.trim()?.ifBlank { null },
                 createdAt = now,
-                updatedAt = now
+                updatedAt = now,
+                tenantId = tenant.tenantId
             )
-            client.from(SupabaseDefaults.TABLE_PEOPLE).insert(person)
+            clientFor(tenant).from(SupabaseDefaults.TABLE_PEOPLE).insert(person)
 
             if (norm.isNotBlank()) {
                 val phoneRecord = com.example.callog.data.remote.model.SupabasePhoneNumber(
@@ -542,12 +588,14 @@ class SupabaseService @Inject constructor(
                     normalizedNumber = norm,
                     phoneType = "PRIMARY",
                     isPrimary = true,
-                    createdAt = now
+                    createdAt = now,
+                    tenantId = tenant.tenantId
                 )
-                client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS).upsert(phoneRecord) {
-                    onConflict = Fields.NORMALIZED_NUMBER
+                clientFor(tenant).from(SupabaseDefaults.TABLE_PHONE_NUMBERS).upsert(phoneRecord) {
+                    onConflict = SupabaseTenant.PHONE_CONFLICT
                 }
             }
+            clientFor(tenant)
 
             Log.i(TAG, "Created new canonical person $personId for phone ${com.example.callog.core.utils.PhoneNumberNormalizer.mask(phone)}")
             Result.success(person)
@@ -558,10 +606,12 @@ class SupabaseService @Inject constructor(
     }
 
     suspend fun resolveAndAttachContactRemote(
-        request: com.example.callog.data.remote.model.PersonResolutionRequest
+        request: com.example.callog.data.remote.model.PersonResolutionRequest,
+        explicitTenant: SupabaseTenant? = null
     ): Result<com.example.callog.data.remote.model.PersonResolutionResponse> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val client = getClient()
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val client = clientFor(tenant)
             val sanitizedRequest = request.copy(
                 normalizedNumber = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(
                     request.normalizedNumber.ifBlank { request.phoneNumber }
@@ -571,6 +621,8 @@ class SupabaseService @Inject constructor(
                 function = SupabaseDefaults.RPC_RESOLVE_AND_ATTACH_CONTACT,
                 parameters = sanitizedRequest
             ).decodeAs<com.example.callog.data.remote.model.PersonResolutionResponse>()
+            clientFor(tenant)
+            tenant.checkRow(rpcResult.tenantId, SupabaseDefaults.RPC_RESOLVE_AND_ATTACH_CONTACT)
 
             Log.i(TAG, "Server resolved identity: person_id=${rpcResult.personId} for phone ${com.example.callog.core.utils.PhoneNumberNormalizer.mask(request.phoneNumber)}")
             Result.success(rpcResult)
@@ -580,16 +632,19 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadStages(): Result<List<com.example.callog.data.remote.model.SupabaseLeadStage>> = withContext(Dispatchers.IO) {
+    internal suspend fun fetchLeadStages(tenant: SupabaseTenant): Result<List<com.example.callog.data.remote.model.SupabaseLeadStage>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val stages = getClient().from(SupabaseDefaults.TABLE_LEAD_STAGES)
+            val stages = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_STAGES)
                 .select {
                     filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
                         eq(Fields.IS_ACTIVE, true)
                     }
                     order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadStage>()
+            clientFor(tenant)
+            stages.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_LEAD_STAGES) }
             Result.success(stages)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching lead stages from Supabase", e)
@@ -597,16 +652,19 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadStatuses(): Result<List<com.example.callog.data.remote.model.SupabaseLeadStatus>> = withContext(Dispatchers.IO) {
+    internal suspend fun fetchLeadStatuses(tenant: SupabaseTenant): Result<List<com.example.callog.data.remote.model.SupabaseLeadStatus>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val statuses = getClient().from(SupabaseDefaults.TABLE_LEAD_STATUSES)
+            val statuses = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_STATUSES)
                 .select {
                     filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
                         eq(Fields.IS_ACTIVE, true)
                     }
                     order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadStatus>()
+            clientFor(tenant)
+            statuses.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_LEAD_STATUSES) }
             Result.success(statuses)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching lead statuses from Supabase", e)
@@ -614,45 +672,46 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchTeamMembers(): Result<List<com.example.callog.data.remote.model.SupabaseTeamMember>> = withContext(Dispatchers.IO) {
+    internal suspend fun fetchTeamMembers(tenant: SupabaseTenant): Result<List<com.example.callog.data.remote.model.SupabaseTeamMember>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val profiles = getClient().from(SupabaseDefaults.TABLE_USER_PROFILES)
-                .select {
-                    filter {
-                        eq(Fields.IS_ACTIVE, true)
-                    }
-                    order(column = "full_name", order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
-                }
-                .decodeList<com.example.callog.domain.model.UserProfileDto>()
-            val members = profiles.map { p ->
+            val rows = clientFor(tenant).postgrest
+                .rpc(SupabaseDefaults.RPC_GET_TENANT_TEAM_MEMBERS)
+                .decodeAs<List<com.example.callog.data.remote.model.SupabaseTenantTeamMemberDto>>()
+            clientFor(tenant)
+            rows.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.RPC_GET_TENANT_TEAM_MEMBERS) }
+            val members = rows.map { p ->
                 com.example.callog.data.remote.model.SupabaseTeamMember(
-                    id = p.userId,
-                    name = p.fullName.ifBlank { p.email.ifBlank { p.userId.take(8) } },
+                    id = p.id,
+                    name = p.fullName.ifBlank { p.email.ifBlank { p.id.take(8) } },
                     role = p.roles.firstOrNull().orEmpty(),
                     phone = p.phone,
                     email = p.email,
                     mobile = p.phone,
                     isActive = p.isActive,
-                    supabaseUserId = p.userId
+                    supabaseUserId = p.id,
+                    tenantId = p.tenantId
                 )
             }
             Result.success(members)
         } catch (e: Exception) {
-            Log.e(TAG, "Error fetching team members from user_profiles", e)
+            Log.e(TAG, "Error fetching tenant team members via RPC", e)
             Result.failure(e)
         }
     }
 
-    suspend fun fetchNextActions(): Result<List<com.example.callog.data.remote.model.SupabaseNextAction>> = withContext(Dispatchers.IO) {
+    internal suspend fun fetchNextActions(tenant: SupabaseTenant): Result<List<com.example.callog.data.remote.model.SupabaseNextAction>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val actions = getClient().from(SupabaseDefaults.TABLE_NEXT_ACTIONS)
+            val actions = clientFor(tenant).from(SupabaseDefaults.TABLE_NEXT_ACTIONS)
                 .select {
                     filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
                         eq(Fields.IS_ACTIVE, true)
                     }
                     order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseNextAction>()
+            clientFor(tenant)
+            actions.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_NEXT_ACTIONS) }
             Result.success(actions)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching next_actions from Supabase", e)
@@ -660,16 +719,19 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadSources(): Result<List<com.example.callog.data.remote.model.SupabaseLeadSource>> = withContext(Dispatchers.IO) {
+    internal suspend fun fetchLeadSources(tenant: SupabaseTenant): Result<List<com.example.callog.data.remote.model.SupabaseLeadSource>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val sources = getClient().from(SupabaseDefaults.TABLE_LEAD_SOURCES)
+            val sources = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_SOURCES)
                 .select {
                     filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
                         eq(Fields.IS_ACTIVE, true)
                     }
                     order(column = Fields.SORT_ORDER, order = io.github.jan.supabase.postgrest.query.Order.ASCENDING)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadSource>()
+            clientFor(tenant)
+            sources.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_LEAD_SOURCES) }
             Result.success(sources)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching lead_sources from Supabase", e)
@@ -677,7 +739,8 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadsMaster(
+    internal suspend fun fetchLeadsMaster(
+        tenant: SupabaseTenant,
         stageId: Long? = null,
         sinceUpdatedAt: String? = null,
         ownerUserId: String? = null,
@@ -685,9 +748,10 @@ class SupabaseService @Inject constructor(
         limit: Long = 200
     ): Result<List<com.example.callog.data.remote.model.SupabaseLeadMaster>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val leads = getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER)
+            val leads = clientFor(tenant).from(SupabaseDefaults.TABLE_LEADS_MASTER)
                 .select {
                     filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
                         if (stageId != null) {
                             eq(Fields.FK_LEAD_STAGE, stageId)
                         }
@@ -706,6 +770,8 @@ class SupabaseService @Inject constructor(
                     range(offset, offset + limit - 1)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadMaster>()
+            clientFor(tenant)
+            leads.forEach(tenant::checkLead)
             Result.success(leads)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching leads_master from Supabase", e)
@@ -713,7 +779,8 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchAllLeadsMasterPaginated(
+    internal suspend fun fetchAllLeadsMasterPaginated(
+        tenant: SupabaseTenant,
         sinceUpdatedAt: String? = null,
         ownerUserId: String? = null,
         pageSize: Long = 500,
@@ -724,13 +791,13 @@ class SupabaseService @Inject constructor(
             var page = 0
             while (page < maxPages) {
                 val res = fetchLeadsMaster(
+                    tenant = tenant,
                     sinceUpdatedAt = sinceUpdatedAt,
                     ownerUserId = ownerUserId,
                     offset = page * pageSize,
                     limit = pageSize
                 )
                 if (res.isFailure) {
-                    if (all.isNotEmpty()) return@withContext Result.success(all)
                     return@withContext res
                 }
                 val batch = res.getOrDefault(emptyList())
@@ -745,25 +812,28 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun createLeadMaster(
+    internal suspend fun createLeadMaster(
+        tenant: SupabaseTenant,
         payload: com.example.callog.data.remote.model.SupabaseLeadMasterInsert
     ): Result<com.example.callog.data.remote.model.SupabaseLeadMaster> = withContext(Dispatchers.IO) {
         return@withContext try {
-            // Upsert on unique fk_hash_key when present to guarantee idempotency across retries/races
+            tenant.checkInsert(payload)
             val created = if (!payload.fkHashKey.isNullOrBlank()) {
-                getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER)
+                clientFor(tenant).from(SupabaseDefaults.TABLE_LEADS_MASTER)
                     .upsert(payload) {
-                        onConflict = Fields.FK_HASH_KEY
+                        onConflict = SupabaseTenant.LEAD_CONFLICT
                         select()
                     }
                     .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadMaster>()
             } else {
-                getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER)
+                clientFor(tenant).from(SupabaseDefaults.TABLE_LEADS_MASTER)
                     .insert(payload) {
                         select()
                     }
                     .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadMaster>()
             }
+            clientFor(tenant)
+            tenant.checkLead(created)
             Result.success(created)
         } catch (e: Exception) {
             Log.e(TAG, "Error creating lead in leads_master", e)
@@ -771,16 +841,21 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun updateLeadMaster(
+    internal suspend fun updateLeadMaster(
+        tenant: SupabaseTenant,
         leadId: Long,
         patch: com.example.callog.data.remote.model.SupabaseLeadMasterPatch
     ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
-            getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER).update(patch) {
+            clientFor(tenant).from(SupabaseDefaults.TABLE_LEADS_MASTER).update(patch) {
                 filter {
+                    eq(Fields.TENANT_ID, tenant.tenantId)
                     eq(Fields.ID, leadId)
                 }
-            }
+                select()
+            }.decodeSingle<com.example.callog.data.remote.model.SupabaseLeadMaster>()
+                .also(tenant::checkLead)
+            clientFor(tenant)
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error updating leads_master row leadId=$leadId", e)
@@ -788,16 +863,22 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun updateLeadMasterFields(
+    internal suspend fun updateLeadMasterFields(
+        tenant: SupabaseTenant,
         leadId: Long,
         fields: kotlinx.serialization.json.JsonObject
     ): Result<Unit> = withContext(Dispatchers.IO) {
         return@withContext try {
-            getClient().from(SupabaseDefaults.TABLE_LEADS_MASTER).update(fields) {
+            require(Fields.TENANT_ID !in fields) { "Cannot reassign a lead to another company." }
+            clientFor(tenant).from(SupabaseDefaults.TABLE_LEADS_MASTER).update(fields) {
                 filter {
+                    eq(Fields.TENANT_ID, tenant.tenantId)
                     eq(Fields.ID, leadId)
                 }
-            }
+                select()
+            }.decodeSingle<com.example.callog.data.remote.model.SupabaseLeadMaster>()
+                .also(tenant::checkLead)
+            clientFor(tenant)
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error patching fields in leads_master for leadId=$leadId", e)
@@ -805,25 +886,26 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun updateLeadMasterStage(leadId: Long, newStageId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+    internal suspend fun updateLeadMasterStage(tenant: SupabaseTenant, leadId: Long, newStageId: Long): Result<Unit> = withContext(Dispatchers.IO) {
         val now = formatTimestamp(System.currentTimeMillis())
         val payload = kotlinx.serialization.json.buildJsonObject {
             put(Fields.FK_LEAD_STAGE, kotlinx.serialization.json.JsonPrimitive(newStageId))
             put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
         }
-        updateLeadMasterFields(leadId, payload)
+        updateLeadMasterFields(tenant, leadId, payload)
     }
 
-    suspend fun updateLeadMasterStatus(leadId: Long, newStatusId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+    internal suspend fun updateLeadMasterStatus(tenant: SupabaseTenant, leadId: Long, newStatusId: Long): Result<Unit> = withContext(Dispatchers.IO) {
         val now = formatTimestamp(System.currentTimeMillis())
         val payload = kotlinx.serialization.json.buildJsonObject {
             put(Fields.FK_LEAD_STATUS, kotlinx.serialization.json.JsonPrimitive(newStatusId))
             put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
         }
-        updateLeadMasterFields(leadId, payload)
+        updateLeadMasterFields(tenant, leadId, payload)
     }
 
-    suspend fun updateLeadMasterTouchpoint(
+    internal suspend fun updateLeadMasterTouchpoint(
+        tenant: SupabaseTenant,
         leadId: Long,
         lastCallAt: String? = null,
         lastWaAt: String? = null
@@ -838,16 +920,22 @@ class SupabaseService @Inject constructor(
                 put(Fields.LAST_WA_CONTACTED_AT, kotlinx.serialization.json.JsonPrimitive(lastWaAt))
             }
         }
-        updateLeadMasterFields(leadId, payload)
+        updateLeadMasterFields(tenant, leadId, payload)
     }
 
-    suspend fun createLeadTask(task: com.example.callog.data.remote.model.SupabaseLeadTaskInsert): Result<com.example.callog.data.remote.model.SupabaseLeadTask> = withContext(Dispatchers.IO) {
+    internal suspend fun createLeadTask(
+        tenant: SupabaseTenant,
+        task: com.example.callog.data.remote.model.SupabaseLeadTaskInsert
+    ): Result<com.example.callog.data.remote.model.SupabaseLeadTask> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val created = getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS)
+            tenant.checkWrite(task.tenantId, SupabaseDefaults.TABLE_LEAD_TASKS)
+            val created = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_TASKS)
                 .insert(task) {
                     select()
                 }
                 .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadTask>()
+            clientFor(tenant)
+            tenant.checkRow(created.tenantId, SupabaseDefaults.TABLE_LEAD_TASKS)
             Result.success(created)
         } catch (e: Exception) {
             Log.e(TAG, "Error creating lead task in Supabase", e)
@@ -855,7 +943,8 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun updateLeadTask(
+    internal suspend fun updateLeadTask(
+        tenant: SupabaseTenant,
         taskId: Long,
         status: String,
         outcome: String,
@@ -875,11 +964,15 @@ class SupabaseService @Inject constructor(
                 put(Fields.COMPLETED_BY_NAME, kotlinx.serialization.json.JsonPrimitive(completedByName))
                 put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
             }
-            getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS).update(payload) {
+            val updated = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_TASKS).update(payload) {
                 filter {
+                    eq(Fields.TENANT_ID, tenant.tenantId)
                     eq(Fields.ID, taskId)
                 }
-            }
+                select()
+            }.decodeSingle<com.example.callog.data.remote.model.SupabaseLeadTask>()
+            clientFor(tenant)
+            tenant.checkRow(updated.tenantId, SupabaseDefaults.TABLE_LEAD_TASKS)
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error updating lead task $taskId in Supabase", e)
@@ -887,13 +980,19 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun createLeadNote(note: com.example.callog.data.remote.model.SupabaseLeadNoteInsert): Result<com.example.callog.data.remote.model.SupabaseLeadNote> = withContext(Dispatchers.IO) {
+    internal suspend fun createLeadNote(
+        tenant: SupabaseTenant,
+        note: com.example.callog.data.remote.model.SupabaseLeadNoteInsert
+    ): Result<com.example.callog.data.remote.model.SupabaseLeadNote> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val created = getClient().from(SupabaseDefaults.TABLE_LEAD_NOTES)
+            tenant.checkWrite(note.tenantId, SupabaseDefaults.TABLE_LEAD_NOTES)
+            val created = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_NOTES)
                 .insert(note) {
                     select()
                 }
                 .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadNote>()
+            clientFor(tenant)
+            tenant.checkRow(created.tenantId, SupabaseDefaults.TABLE_LEAD_NOTES)
             Result.success(created)
         } catch (e: Exception) {
             Log.e(TAG, "Error creating lead note in Supabase", e)
@@ -901,15 +1000,17 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadConsultations(
+    internal suspend fun fetchLeadConsultations(
+        tenant: SupabaseTenant,
         leadId: Long? = null,
         limit: Long = 200
     ): Result<List<com.example.callog.data.remote.model.SupabaseLeadConsultation>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val items = getClient().from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
+            val items = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
                 .select {
-                    if (leadId != null) {
-                        filter {
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        if (leadId != null) {
                             eq(Fields.LEAD_ID, leadId)
                         }
                     }
@@ -917,6 +1018,8 @@ class SupabaseService @Inject constructor(
                     limit(limit)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadConsultation>()
+            clientFor(tenant)
+            items.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_LEAD_CONSULTATIONS) }
             Result.success(items)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching lead_consultations from Supabase", e)
@@ -924,15 +1027,19 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun createLeadConsultation(
+    internal suspend fun createLeadConsultation(
+        tenant: SupabaseTenant,
         consultation: com.example.callog.data.remote.model.SupabaseLeadConsultationInsert
     ): Result<com.example.callog.data.remote.model.SupabaseLeadConsultation> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val created = getClient().from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
+            tenant.checkWrite(consultation.tenantId, SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
+            val created = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
                 .insert(consultation) {
                     select()
                 }
                 .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadConsultation>()
+            clientFor(tenant)
+            tenant.checkRow(created.tenantId, SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
             Result.success(created)
         } catch (e: Exception) {
             Log.e(TAG, "Error creating lead_consultation in Supabase", e)
@@ -940,7 +1047,8 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun updateLeadConsultationOutcome(
+    internal suspend fun updateLeadConsultationOutcome(
+        tenant: SupabaseTenant,
         consultationId: Long,
         status: String,
         outcome: String
@@ -952,11 +1060,15 @@ class SupabaseService @Inject constructor(
                 put(Fields.OUTCOME, kotlinx.serialization.json.JsonPrimitive(outcome))
                 put(Fields.UPDATED_AT, kotlinx.serialization.json.JsonPrimitive(now))
             }
-            getClient().from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS).update(payload) {
+            val updated = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_CONSULTATIONS).update(payload) {
                 filter {
+                    eq(Fields.TENANT_ID, tenant.tenantId)
                     eq(Fields.ID, consultationId)
                 }
-            }
+                select()
+            }.decodeSingle<com.example.callog.data.remote.model.SupabaseLeadConsultation>()
+            clientFor(tenant)
+            tenant.checkRow(updated.tenantId, SupabaseDefaults.TABLE_LEAD_CONSULTATIONS)
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error updating lead_consultation $consultationId in Supabase", e)
@@ -964,15 +1076,17 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadRequirements(
+    internal suspend fun fetchLeadRequirements(
+        tenant: SupabaseTenant,
         leadId: Long? = null,
         limit: Long = 200
     ): Result<List<com.example.callog.data.remote.model.SupabaseLeadRequirement>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val items = getClient().from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+            val items = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
                 .select {
-                    if (leadId != null) {
-                        filter {
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        if (leadId != null) {
                             eq(Fields.LEAD_ID, leadId)
                         }
                     }
@@ -980,6 +1094,8 @@ class SupabaseService @Inject constructor(
                     limit(limit)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadRequirement>()
+            clientFor(tenant)
+            items.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_LEAD_REQUIREMENTS) }
             Result.success(items)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching lead_requirements from Supabase", e)
@@ -987,15 +1103,19 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun createLeadRequirement(
+    internal suspend fun createLeadRequirement(
+        tenant: SupabaseTenant,
         requirement: com.example.callog.data.remote.model.SupabaseLeadRequirementInsert
     ): Result<com.example.callog.data.remote.model.SupabaseLeadRequirement> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val saved = getClient().from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+            tenant.checkWrite(requirement.tenantId, SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+            val saved = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
                 .insert(requirement) {
                     select()
                 }
                 .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadRequirement>()
+            clientFor(tenant)
+            tenant.checkRow(saved.tenantId, SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
             Result.success(saved)
         } catch (e: Exception) {
             Log.e(TAG, "Error inserting lead_requirement in Supabase", e)
@@ -1003,19 +1123,24 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun updateLeadRequirement(
+    internal suspend fun updateLeadRequirement(
+        tenant: SupabaseTenant,
         requirementId: Long,
         requirement: com.example.callog.data.remote.model.SupabaseLeadRequirementInsert
     ): Result<com.example.callog.data.remote.model.SupabaseLeadRequirement> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val saved = getClient().from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+            tenant.checkWrite(requirement.tenantId, SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
+            val saved = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
                 .update(requirement) {
                     filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
                         eq(Fields.ID, requirementId)
                     }
                     select()
                 }
                 .decodeSingle<com.example.callog.data.remote.model.SupabaseLeadRequirement>()
+            clientFor(tenant)
+            tenant.checkRow(saved.tenantId, SupabaseDefaults.TABLE_LEAD_REQUIREMENTS)
             Result.success(saved)
         } catch (e: Exception) {
             Log.e(TAG, "Error updating lead_requirement $requirementId in Supabase", e)
@@ -1023,14 +1148,20 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchSalesCalls(limit: Long = 500): Result<List<com.example.callog.data.remote.model.SupabaseSalesCall>> = withContext(Dispatchers.IO) {
+    internal suspend fun fetchSalesCalls(
+        tenant: SupabaseTenant,
+        limit: Long = 500
+    ): Result<List<com.example.callog.data.remote.model.SupabaseSalesCall>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val calls = getClient().from(SupabaseDefaults.TABLE_SALES_CALLS)
+            val calls = clientFor(tenant).from(SupabaseDefaults.TABLE_SALES_CALLS)
                 .select {
+                    filter { eq(Fields.TENANT_ID, tenant.tenantId) }
                     order(column = Fields.CREATED_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                     limit(limit)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseSalesCall>()
+            clientFor(tenant)
+            calls.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_SALES_CALLS) }
             Result.success(calls)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching sales_calls from Supabase", e)
@@ -1038,28 +1169,30 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadTasks(
+    internal suspend fun fetchLeadTasks(
+        tenant: SupabaseTenant,
         leadId: Long? = null,
         assigneeId: String? = null,
         limit: Long = 500
     ): Result<List<com.example.callog.data.remote.model.SupabaseLeadTask>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val tasks = getClient().from(SupabaseDefaults.TABLE_LEAD_TASKS)
+            val tasks = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_TASKS)
                 .select {
-                    if (leadId != null || !assigneeId.isNullOrBlank()) {
-                        filter {
-                            if (leadId != null) {
-                                eq(Fields.LEAD_ID, leadId)
-                            }
-                            if (!assigneeId.isNullOrBlank()) {
-                                eq(Fields.FK_ASSIGNEE, assigneeId)
-                            }
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        if (leadId != null) {
+                            eq(Fields.LEAD_ID, leadId)
+                        }
+                        if (!assigneeId.isNullOrBlank()) {
+                            eq(Fields.FK_ASSIGNEE, assigneeId)
                         }
                     }
                     order(column = Fields.DUE_AT, order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                     limit(limit)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadTask>()
+            clientFor(tenant)
+            tasks.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_LEAD_TASKS) }
             Result.success(tasks)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching lead_tasks from Supabase", e)
@@ -1067,12 +1200,17 @@ class SupabaseService @Inject constructor(
         }
     }
 
-    suspend fun fetchLeadNotes(leadId: Long? = null, limit: Long = 100): Result<List<com.example.callog.data.remote.model.SupabaseLeadNote>> = withContext(Dispatchers.IO) {
+    internal suspend fun fetchLeadNotes(
+        tenant: SupabaseTenant,
+        leadId: Long? = null,
+        limit: Long = 100
+    ): Result<List<com.example.callog.data.remote.model.SupabaseLeadNote>> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val notes = getClient().from(SupabaseDefaults.TABLE_LEAD_NOTES)
+            val notes = clientFor(tenant).from(SupabaseDefaults.TABLE_LEAD_NOTES)
                 .select {
-                    if (leadId != null) {
-                        filter {
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        if (leadId != null) {
                             eq(Fields.LEAD_ID, leadId)
                         }
                     }
@@ -1080,6 +1218,8 @@ class SupabaseService @Inject constructor(
                     limit(limit)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabaseLeadNote>()
+            clientFor(tenant)
+            notes.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_LEAD_NOTES) }
             Result.success(notes)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching lead_notes from Supabase", e)
@@ -1094,10 +1234,12 @@ class SupabaseService @Inject constructor(
     suspend fun fetchContactsDeltaRpc(
         sinceUpdatedAt: String? = null,
         sinceId: String? = null,
-        pageSize: Int = 100
+        pageSize: Int = 100,
+        explicitTenant: SupabaseTenant? = null
     ): Result<com.example.callog.data.remote.model.SupabaseDeltaResponse> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val client = getClient()
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val client = clientFor(tenant)
             val request = com.example.callog.data.remote.model.GetContactsDeltaRequest(
                 sinceUpdatedAt = sinceUpdatedAt?.ifBlank { null },
                 sinceId = sinceId?.ifBlank { null },
@@ -1107,6 +1249,13 @@ class SupabaseService @Inject constructor(
                 function = "get_contacts_delta",
                 parameters = request
             ).decodeAs<com.example.callog.data.remote.model.SupabaseDeltaResponse>()
+            clientFor(tenant)
+            tenant.checkRow(response.tenantId, "get_contacts_delta")
+            response.contacts.forEach { contact ->
+                tenant.checkRow(contact.tenantId, SupabaseDefaults.TABLE_PEOPLE)
+                contact.phoneNumbers.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_PHONE_NUMBERS) }
+                contact.aliases.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_CONTACT_ALIASES) }
+            }
 
             Result.success(response)
         } catch (e: Exception) {
@@ -1117,16 +1266,19 @@ class SupabaseService @Inject constructor(
     suspend fun fetchContactsDeltaPostgrest(
         sinceUpdatedAt: String? = null,
         sinceId: String? = null,
-        pageSize: Int = 100
+        pageSize: Int = 100,
+        explicitTenant: SupabaseTenant? = null
     ): Result<com.example.callog.data.remote.model.SupabaseDeltaResponse> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val client = getClient()
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val client = clientFor(tenant)
             val limitWithOverflow = (pageSize + 1).toLong()
 
             val rawPeople = client.from(SupabaseDefaults.TABLE_PEOPLE)
                 .select {
-                    if (!sinceUpdatedAt.isNullOrBlank()) {
-                        filter {
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        if (!sinceUpdatedAt.isNullOrBlank()) {
                             if (!sinceId.isNullOrBlank()) {
                                 or {
                                     gt(Fields.UPDATED_AT, sinceUpdatedAt)
@@ -1145,6 +1297,8 @@ class SupabaseService @Inject constructor(
                     limit(limitWithOverflow)
                 }
                 .decodeList<com.example.callog.data.remote.model.SupabasePerson>()
+            clientFor(tenant)
+            rawPeople.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_PEOPLE) }
 
             val hasMore = rawPeople.size > pageSize
             val pagePeople = if (hasMore) rawPeople.take(pageSize) else rawPeople
@@ -1158,7 +1312,8 @@ class SupabaseService @Inject constructor(
                         hasMore = false,
                         nextCursor = null,
                         minimumSupportedSyncTimestamp = null,
-                        requiresFullSync = false
+                        requiresFullSync = false,
+                        tenantId = tenant.tenantId
                     )
                 )
             }
@@ -1167,13 +1322,15 @@ class SupabaseService @Inject constructor(
 
             val phones = personIds.chunked(100).flatMap { chunk ->
                 try {
-                    client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS)
+                    clientFor(tenant).from(SupabaseDefaults.TABLE_PHONE_NUMBERS)
                         .select {
                             filter {
+                                eq(Fields.TENANT_ID, tenant.tenantId)
                                 isIn(Fields.PERSON_ID, chunk)
                             }
                         }
                         .decodeList<com.example.callog.data.remote.model.SupabasePhoneNumber>()
+                        .also { list -> list.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_PHONE_NUMBERS) } }
                 } catch (e: Exception) {
                     emptyList()
                 }
@@ -1181,17 +1338,20 @@ class SupabaseService @Inject constructor(
 
             val aliases = personIds.chunked(100).flatMap { chunk ->
                 try {
-                    client.from(SupabaseDefaults.TABLE_CONTACT_ALIASES)
+                    clientFor(tenant).from(SupabaseDefaults.TABLE_CONTACT_ALIASES)
                         .select {
                             filter {
+                                eq(Fields.TENANT_ID, tenant.tenantId)
                                 isIn(Fields.PERSON_ID, chunk)
                             }
                         }
                         .decodeList<com.example.callog.data.remote.model.SupabaseContactAlias>()
+                        .also { list -> list.forEach { tenant.checkRow(it.tenantId, SupabaseDefaults.TABLE_CONTACT_ALIASES) } }
                 } catch (e: Exception) {
                     emptyList()
                 }
             }
+            clientFor(tenant)
 
             val phonesByPerson = phones.groupBy { it.personId }
             val aliasesByPerson = aliases.groupBy { it.personId }
@@ -1206,7 +1366,8 @@ class SupabaseService @Inject constructor(
                     updatedAt = p.updatedAt,
                     deletedAt = p.deletedAt,
                     phoneNumbers = phonesByPerson[p.id] ?: emptyList(),
-                    aliases = aliasesByPerson[p.id] ?: emptyList()
+                    aliases = aliasesByPerson[p.id] ?: emptyList(),
+                    tenantId = p.tenantId
                 )
             }
 
@@ -1227,7 +1388,8 @@ class SupabaseService @Inject constructor(
                     hasMore = hasMore,
                     nextCursor = nextCursor,
                     minimumSupportedSyncTimestamp = null,
-                    requiresFullSync = false
+                    requiresFullSync = false,
+                    tenantId = tenant.tenantId
                 )
             )
         } catch (e: Exception) {
@@ -1240,13 +1402,14 @@ class SupabaseService @Inject constructor(
         sinceUpdatedAt: String? = null,
         sinceId: String? = null,
         pageSize: Int = 100,
-        bypassRpcStaleCheck: Boolean = false
+        bypassRpcStaleCheck: Boolean = false,
+        explicitTenant: SupabaseTenant? = null
     ): Result<com.example.callog.data.remote.model.SupabaseDeltaResponse> = withContext(Dispatchers.IO) {
         if (bypassRpcStaleCheck) {
-            return@withContext fetchContactsDeltaPostgrest(sinceUpdatedAt, sinceId, pageSize)
+            return@withContext fetchContactsDeltaPostgrest(sinceUpdatedAt, sinceId, pageSize, explicitTenant)
         }
 
-        val rpcResult = fetchContactsDeltaRpc(sinceUpdatedAt, sinceId, pageSize)
+        val rpcResult = fetchContactsDeltaRpc(sinceUpdatedAt, sinceId, pageSize, explicitTenant)
         if (rpcResult.isSuccess) {
             return@withContext rpcResult
         }
@@ -1255,38 +1418,53 @@ class SupabaseService @Inject constructor(
         val errMsg = err?.message.orEmpty()
         if (errMsg.contains("PGRST202") || errMsg.contains("Could not find the function", ignoreCase = true) || errMsg.contains("404")) {
             Log.w(TAG, "get_contacts_delta RPC not available on server; falling back to PostgREST keyset query: $errMsg")
-            return@withContext fetchContactsDeltaPostgrest(sinceUpdatedAt, sinceId, pageSize)
+            return@withContext fetchContactsDeltaPostgrest(sinceUpdatedAt, sinceId, pageSize, explicitTenant)
         }
 
         Result.failure(err ?: Exception("Unknown error in fetchContactsDelta"))
     }
 
-    suspend fun softDeletePersonRemote(personId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun softDeletePersonRemote(
+        personId: String,
+        explicitTenant: SupabaseTenant? = null
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
         return@withContext try {
-            val client = getClient()
+            val tenant = resolveOrCheckTenant(explicitTenant)
+            val client = clientFor(tenant)
             val now = formatTimestamp(System.currentTimeMillis())
             try {
                 client.postgrest.rpc(
                     function = "soft_delete_person",
                     parameters = mapOf("p_person_id" to personId)
                 )
+                clientFor(tenant)
                 return@withContext Result.success(true)
             } catch (rpcErr: Exception) {
-                client.from(SupabaseDefaults.TABLE_PEOPLE).update(
+                clientFor(tenant).from(SupabaseDefaults.TABLE_PEOPLE).update(
                     mapOf("deleted_at" to now, Fields.UPDATED_AT to now)
                 ) {
-                    filter { eq(Fields.ID, personId) }
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        eq(Fields.ID, personId)
+                    }
                 }
-                client.from(SupabaseDefaults.TABLE_PHONE_NUMBERS).update(
+                clientFor(tenant).from(SupabaseDefaults.TABLE_PHONE_NUMBERS).update(
                     mapOf("deleted_at" to now, Fields.UPDATED_AT to now)
                 ) {
-                    filter { eq(Fields.PERSON_ID, personId) }
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        eq(Fields.PERSON_ID, personId)
+                    }
                 }
-                client.from(SupabaseDefaults.TABLE_CONTACT_ALIASES).update(
+                clientFor(tenant).from(SupabaseDefaults.TABLE_CONTACT_ALIASES).update(
                     mapOf("deleted_at" to now, Fields.UPDATED_AT to now)
                 ) {
-                    filter { eq(Fields.PERSON_ID, personId) }
+                    filter {
+                        eq(Fields.TENANT_ID, tenant.tenantId)
+                        eq(Fields.PERSON_ID, personId)
+                    }
                 }
+                clientFor(tenant)
                 Result.success(true)
             }
         } catch (e: Exception) {

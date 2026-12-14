@@ -21,4 +21,6 @@ interface FirestoreRepository {
 
     fun getCustomRecordingPath(): String
     fun saveCustomRecordingPath(path: String)
+
+    fun getSalesCallsCutoffMillis(): Long
 }

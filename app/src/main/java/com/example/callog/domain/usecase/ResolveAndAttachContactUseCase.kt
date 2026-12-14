@@ -28,7 +28,8 @@ class ResolveAndAttachContactUseCase @Inject constructor(
 
     suspend operator fun invoke(
         contact: ContactDto,
-        deviceId: String
+        deviceId: String,
+        tenantId: String? = null
     ): PersonEntity {
         val normalizedNumbers = contact.phoneNumbers.map { PhoneNumberNormalizer.normalize(it) }.filter { it.isNotEmpty() }
 
@@ -50,7 +51,8 @@ class ResolveAndAttachContactUseCase @Inject constructor(
             person = existing ?: PersonEntity(
                 id = existingPersonId,
                 displayName = contact.name.ifBlank { "Unknown Contact" },
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                tenantId = tenantId
             ).also { personDao.insertPerson(it) }
         } else {
             // 5. If not found: create a new canonical Person
@@ -59,7 +61,8 @@ class ResolveAndAttachContactUseCase @Inject constructor(
                 id = newPersonId,
                 displayName = contact.name.ifBlank { "Unknown Contact" },
                 createdAt = System.currentTimeMillis(),
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                tenantId = tenantId
             )
             personDao.insertPerson(person)
         }
@@ -76,7 +79,8 @@ class ResolveAndAttachContactUseCase @Inject constructor(
                         phoneNumber = rawPhone,
                         normalizedNumber = norm,
                         phoneType = if (index == 0) "PRIMARY" else "OTHER",
-                        isPrimary = index == 0
+                        isPrimary = index == 0,
+                        tenantId = tenantId ?: person.tenantId
                     )
                     personDao.insertPhoneNumber(phoneEntity)
                 } else if (existingPhone.personId != person.id) {
@@ -107,7 +111,8 @@ class ResolveAndAttachContactUseCase @Inject constructor(
                 androidContactId = contact.contactId,
                 aliasName = contact.name,
                 phoneNumber = primaryPhone,
-                normalizedNumber = primaryNormalized
+                normalizedNumber = primaryNormalized,
+                tenantId = tenantId ?: person.tenantId
             )
             personDao.insertAlias(alias)
         }

@@ -18,7 +18,6 @@ import com.example.callog.data.telecom.TelecomCallController
 import com.example.callog.domain.call.*
 import com.example.callog.domain.model.*
 import com.example.callog.domain.repository.CallRepository
-import com.example.callog.domain.repository.LeadRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.service.CallSessionManager
 import com.example.callog.domain.service.DialerRoleManager
@@ -50,7 +49,7 @@ class CallSessionViewModelTest {
 
     private lateinit var callSessionManager: CallSessionManager
     private lateinit var fakePersonRepository: FakePersonRepo
-    private lateinit var fakeLeadRepository: FakeLeadRepo
+    private lateinit var fakeLeadMasterRepository: CallSessionManagerTest.FakeLeadMasterRepository
     private lateinit var fakeCallRepository: FakeCallRepo
     private lateinit var fakeSimRepository: FakeSimRepo
     private lateinit var fakeRingtoneController: FakeRingtoneCtrl
@@ -72,7 +71,7 @@ class CallSessionViewModelTest {
         }
 
         fakePersonRepository = FakePersonRepo()
-        fakeLeadRepository = FakeLeadRepo()
+        fakeLeadMasterRepository = CallSessionManagerTest.FakeLeadMasterRepository()
         fakeCallRepository = FakeCallRepo()
         fakeSimRepository = FakeSimRepo(fakeContext)
         fakeRingtoneController = FakeRingtoneCtrl(fakeContext)
@@ -86,7 +85,6 @@ class CallSessionViewModelTest {
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepository,
-            leadRepository = fakeLeadRepository,
             callRepository = fakeCallRepository,
             simRepository = fakeSimRepository,
             ringtoneController = fakeRingtoneController,
@@ -131,7 +129,7 @@ class CallSessionViewModelTest {
     private fun createViewModel(): CallSessionViewModel {
         return CallSessionViewModel(
             callSessionManager = callSessionManager,
-            leadRepository = fakeLeadRepository,
+            leadMasterRepository = fakeLeadMasterRepository,
             callRepository = fakeCallRepository,
             callSimulatorManager = fakeSimulatorManager
         )
@@ -270,25 +268,6 @@ class CallSessionViewModelTest {
         override suspend fun syncGlobalContactsFromSupabase(): Result<List<Person>> = Result.success(emptyList())
         override suspend fun createGlobalContact(name: String, phone: String, company: String?, notes: String?): Result<Person> =
             Result.success(Person(id = "p1", displayName = name, companyName = company, notes = notes, phoneNumbers = listOf(PhoneNumber("pn1", "p1", phone, phone))))
-    }
-
-    class FakeLeadRepo : LeadRepository {
-        val leads = mutableMapOf<String, Lead>()
-
-        override fun getLeadForPersonFlow(personId: String): Flow<Lead?> = flowOf(leads[personId])
-        override suspend fun getLeadForPerson(personId: String): Lead? = leads[personId]
-        override suspend fun getLeadById(id: String): Lead? = leads.values.find { it.id == id }
-        override fun getAllLeadsFlow(): Flow<List<Lead>> = flowOf(leads.values.toList())
-        override suspend fun getAllLeads(): List<Lead> = leads.values.toList()
-        override suspend fun saveLead(lead: Lead) { leads[lead.personId] = lead }
-        override suspend fun getOrCreateLeadForPerson(personId: String): Lead =
-            leads.getOrPut(personId) { Lead("L_$personId", personId) }
-        override suspend fun updateLeadStatus(personId: String, status: LeadStatus) {}
-        override suspend fun updateLeadPriority(personId: String, priority: LeadPriority) {}
-        override suspend fun updateLeadNotes(personId: String, notes: String) {}
-        override suspend fun updateLeadFeedback(personId: String, feedback: String, rating: Int?) {}
-        override suspend fun updateLeadFollowUp(personId: String, nextFollowUpAt: Long?) {}
-        override suspend fun archiveLead(personId: String) {}
     }
 
     class FakeCallRepo : CallRepository {

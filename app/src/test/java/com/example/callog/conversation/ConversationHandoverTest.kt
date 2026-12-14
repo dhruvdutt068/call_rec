@@ -238,4 +238,12 @@ class FakeConversationDao : ConversationDao {
     override suspend fun getPendingMessages(): List<ConversationMessageEntity> {
         return messages.filter { it.syncStatus != "SYNCED" }
     }
+
+    override suspend fun clearAllMessages() {
+        messages.clear()
+    }
+
+    override suspend fun clearAllConversations() {
+        conversations.clear()
+    }
 }

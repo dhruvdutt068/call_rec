@@ -36,7 +36,7 @@ class DialerViewModelTest {
 
     private lateinit var viewModel: DialerViewModel
     private lateinit var fakePersonRepository: CallSessionManagerTest.FakePersonRepository
-    private lateinit var fakeLeadRepository: CallSessionManagerTest.FakeLeadRepository
+    private lateinit var fakeLeadMasterRepository: CallSessionManagerTest.FakeLeadMasterRepository
     private lateinit var fakeSimRepository: CallSessionManagerTest.FakeSimRepository
     private lateinit var fakeCallRepository: CallSessionManagerTest.FakeCallRepository
     private lateinit var fakeDialerManager: FakeTelecomDialerManager
@@ -56,7 +56,7 @@ class DialerViewModelTest {
         }
 
         fakePersonRepository = CallSessionManagerTest.FakePersonRepository()
-        fakeLeadRepository = CallSessionManagerTest.FakeLeadRepository()
+        fakeLeadMasterRepository = CallSessionManagerTest.FakeLeadMasterRepository()
         fakeSimRepository = CallSessionManagerTest.FakeSimRepository(fakeContext)
         fakeCallRepository = CallSessionManagerTest.FakeCallRepository()
         fakeDialerManager = FakeTelecomDialerManager(fakeContext, fakeSimRepository)
@@ -75,7 +75,6 @@ class DialerViewModelTest {
         val callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepository,
-            leadRepository = fakeLeadRepository,
             callRepository = fakeCallRepository,
             simRepository = fakeSimRepository,
             ringtoneController = CallSessionManagerTest.FakeRingtoneController(fakeContext),
@@ -105,7 +104,7 @@ class DialerViewModelTest {
         viewModel = DialerViewModel(
             context = fakeContext,
             personRepository = fakePersonRepository,
-            leadRepository = fakeLeadRepository,
+            leadMasterRepository = fakeLeadMasterRepository,
             simRepository = fakeSimRepository,
             t9SearchEngine = T9SearchEngine(),
             telecomDialerManager = fakeDialerManager,

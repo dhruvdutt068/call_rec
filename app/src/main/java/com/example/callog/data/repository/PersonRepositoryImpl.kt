@@ -5,18 +5,22 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
+import androidx.room.withTransaction
 import com.example.callog.core.diagnostics.DeveloperLogger
 import com.example.callog.core.utils.PhoneNumberNormalizer
-import com.example.callog.data.local.dao.LeadDao
 import com.example.callog.data.local.dao.PersonDao
+import com.example.callog.data.local.database.CallVaultDatabase
 import com.example.callog.data.local.entity.*
 import com.example.callog.data.provider.ContactsProvider
 import com.example.callog.data.remote.FirestoreService
 import com.example.callog.data.remote.SupabaseService
+import com.example.callog.data.remote.SupabaseTenant
 import com.example.callog.data.remote.model.PersonResolutionRequest
 import com.example.callog.domain.model.*
+import com.example.callog.domain.repository.AuthRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.usecase.ResolveAndAttachContactUseCase
+import dagger.Lazy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -39,20 +43,78 @@ import javax.inject.Singleton
 @Singleton
 class PersonRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val database: CallVaultDatabase,
     private val personDao: PersonDao,
-    private val leadDao: LeadDao,
     private val callDao: com.example.callog.data.local.dao.CallDao,
     private val salesCallDao: com.example.callog.data.local.dao.SalesCallDao,
     private val contactsProvider: ContactsProvider,
     private val firestoreService: FirestoreService,
     private val supabaseService: SupabaseService,
-    private val resolveAndAttachContactUseCase: ResolveAndAttachContactUseCase
+    private val resolveAndAttachContactUseCase: ResolveAndAttachContactUseCase,
+    private val authRepository: Lazy<AuthRepository>
 ) : PersonRepository {
 
     companion object {
         const val SYNC_ENTITY_GLOBAL_CONTACTS = "GLOBAL_CONTACTS"
         const val DEFAULT_PAGE_SIZE = 500
         const val TOMBSTONE_RETENTION_MS = 30L * 24 * 60 * 60 * 1000 // 30 days
+
+        internal fun tenantScopedDeviceId(tenantId: String, deviceModel: String): String {
+            val cleanPrefix = tenantId.trim().take(8)
+            val cleanModel = deviceModel.trim().ifBlank { "AndroidDevice" }
+            return if (cleanPrefix.isNotBlank()) "${cleanPrefix}_${cleanModel}" else cleanModel
+        }
+    }
+
+    private fun currentAuthenticatedUserId(): String? =
+        (authRepository.get().authState.value as? AuthSessionState.Authenticated)
+            ?.userId
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: runCatching { supabaseService.getAuth().currentSessionOrNull()?.user?.id }.getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+
+    private suspend fun currentBoundTenantId(): String? {
+        val session = database.crmSessionDao().current() ?: return null
+        return if (session.enabled) session.tenantId else null
+    }
+
+    private suspend fun requireActiveTenant(refresh: Boolean): SupabaseTenant {
+        val userId = checkNotNull(currentAuthenticatedUserId()) { "Sign in before syncing contacts." }
+        val sessions = database.crmSessionDao()
+        if (!refresh) {
+            sessions.current()?.let { bound ->
+                check(bound.enabled) { "Company access is paused. Refresh or switch company before editing contacts." }
+                return SupabaseTenant(bound.userId, bound.tenantId).also { it.checkAccount(userId) }
+            }
+        }
+        val tenant = supabaseService.resolveTenant()
+        tenant?.checkAccount(userId)
+        val usable = database.withTransaction {
+            check(currentAuthenticatedUserId() == userId) { "Account changed during contact sync." }
+            val bound = sessions.current()
+            when {
+                tenant == null || (bound != null && !bound.matches(tenant)) -> {
+                    sessions.setEnabled(false)
+                    false
+                }
+                else -> {
+                    if (bound == null) sessions.bind(CrmSessionEntity(userId, tenant.tenantId))
+                    else if (!bound.enabled) sessions.setEnabled(true)
+                    true
+                }
+            }
+        }
+        check(usable && tenant != null) { "Company access changed. Contact sync is paused." }
+        return tenant
+    }
+
+    private suspend fun verifyBoundSessionLocked(tenant: SupabaseTenant) {
+        tenant.checkAccount(currentAuthenticatedUserId())
+        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId, enabled = true)) {
+            "Active company changed during contact operation."
+        }
     }
 
     private val syncMutex = Mutex()
@@ -155,30 +217,35 @@ class PersonRepositoryImpl @Inject constructor(
     }
 
     override suspend fun insertOrUpdatePerson(person: Person) = withContext(Dispatchers.IO) {
+        val tenantId = currentBoundTenantId() ?: return@withContext
         val entity = PersonEntity(
             id = person.id,
             displayName = person.displayName,
             companyName = person.companyName,
             notes = person.notes,
             createdAt = person.createdAt,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            tenantId = tenantId
         )
         personDao.insertPerson(entity)
     }
 
     override suspend fun savePhoneNumber(phoneNumber: PhoneNumber) = withContext(Dispatchers.IO) {
+        val tenantId = currentBoundTenantId() ?: return@withContext
         val entity = PhoneNumberEntity(
             id = phoneNumber.id,
             personId = phoneNumber.personId,
             phoneNumber = phoneNumber.phoneNumber,
             normalizedNumber = phoneNumber.normalizedNumber,
             phoneType = phoneNumber.phoneType,
-            isPrimary = phoneNumber.isPrimary
+            isPrimary = phoneNumber.isPrimary,
+            tenantId = tenantId
         )
         personDao.insertPhoneNumber(entity)
     }
 
     override suspend fun saveAlias(alias: ContactAlias) = withContext(Dispatchers.IO) {
+        val tenantId = currentBoundTenantId() ?: return@withContext
         val entity = ContactAliasEntity(
             id = alias.id,
             personId = alias.personId,
@@ -186,25 +253,30 @@ class PersonRepositoryImpl @Inject constructor(
             androidContactId = alias.androidContactId,
             aliasName = alias.aliasName,
             phoneNumber = alias.phoneNumber,
-            normalizedNumber = alias.normalizedNumber
+            normalizedNumber = alias.normalizedNumber,
+            tenantId = tenantId
         )
         personDao.insertAlias(entity)
     }
 
     override suspend fun getOrCreateCurrentDevice(): Device = withContext(Dispatchers.IO) {
+        val tenant = requireActiveTenant(refresh = false)
         val deviceModel = (Build.MODEL ?: "Unknown Device").trim().ifBlank { "Unknown Device" }
         val phone = firestoreService.getDevicePhoneNumber().ifBlank { "Unknown Phone" }
         val ownerName = firestoreService.getDeviceOwnerName().ifBlank { deviceModel }
+        val scopedDeviceId = tenantScopedDeviceId(tenant.tenantId, deviceModel)
 
-        // 1. Check local Room first by deviceModel / identifier
-        val existingLocal = personDao.getDeviceById(deviceModel) ?: personDao.getDeviceByIdentifier(deviceModel)
+        // 1. Check local Room first for this tenant by deviceIdentifier or scoped ID
+        val existingLocal = personDao.getDeviceByIdentifier(deviceModel)
+            ?: personDao.getDeviceById(scopedDeviceId)
+            ?: personDao.getDeviceById(deviceModel)
         if (existingLocal != null) {
             return@withContext existingLocal.toDomain()
         }
 
-        // 2. Reinstall / Fresh Room: Check Supabase for existing device with this model number
+        // 2. Reinstall / Fresh Room: Check Supabase for existing device in THIS tenant with this model
         try {
-            val remoteDeviceResult = supabaseService.fetchDeviceByIdentifier(deviceModel)
+            val remoteDeviceResult = supabaseService.fetchDeviceByIdentifier(deviceModel, explicitTenant = tenant)
             val remoteDevice = remoteDeviceResult.getOrNull()
             if (remoteDevice != null) {
                 val restoredDevice = DeviceEntity(
@@ -213,9 +285,13 @@ class PersonRepositoryImpl @Inject constructor(
                     devicePhone = remoteDevice.devicePhone.ifBlank { phone },
                     deviceIdentifier = remoteDevice.deviceIdentifier,
                     createdAt = parseTimestamp(remoteDevice.createdAt),
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = System.currentTimeMillis(),
+                    tenantId = tenant.tenantId
                 )
-                personDao.insertDevice(restoredDevice)
+                database.withTransaction {
+                    verifyBoundSessionLocked(tenant)
+                    personDao.insertDevice(restoredDevice)
+                }
                 DeveloperLogger.info("DEVICE_RESTORED", "Restored existing device ${remoteDevice.id} for model $deviceModel from Supabase.")
                 return@withContext restoredDevice.toDomain()
             }
@@ -223,30 +299,35 @@ class PersonRepositoryImpl @Inject constructor(
             DeveloperLogger.warning("DEVICE_LOOKUP_FAILED", "Failed checking Supabase for model $deviceModel: ${e.message}")
         }
 
-        // 3. New device: Use device model as unique ID and sync to both Supabase and Room
+        // 3. New device: Use tenant-scoped device ID so two companies on identical phone models never collide on PK
         val newDevice = DeviceEntity(
-            id = deviceModel,
+            id = scopedDeviceId,
             deviceName = ownerName,
             devicePhone = phone,
             deviceIdentifier = deviceModel,
             createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            tenantId = tenant.tenantId
         )
-        personDao.insertDevice(newDevice)
+        database.withTransaction {
+            verifyBoundSessionLocked(tenant)
+            personDao.insertDevice(newDevice)
+        }
 
         try {
             val supabaseDev = com.example.callog.data.remote.model.SupabaseDevice(
-                id = deviceModel,
+                id = scopedDeviceId,
                 deviceName = ownerName,
                 devicePhone = phone,
                 deviceIdentifier = deviceModel,
                 createdAt = formatTimestamp(newDevice.createdAt),
-                updatedAt = formatTimestamp(newDevice.updatedAt)
+                updatedAt = formatTimestamp(newDevice.updatedAt),
+                tenantId = tenant.tenantId
             )
-            supabaseService.insertDevice(supabaseDev)
-            DeveloperLogger.info("DEVICE_CREATED", "Registered new persistent device $deviceModel in Supabase & Room.")
+            supabaseService.insertDevice(supabaseDev, explicitTenant = tenant)
+            DeveloperLogger.info("DEVICE_CREATED", "Registered new tenant-scoped device $scopedDeviceId in Supabase & Room.")
         } catch (e: Exception) {
-            DeveloperLogger.warning("DEVICE_SYNC_PENDING", "Failed to sync device $deviceModel to Supabase immediately: ${e.message}")
+            DeveloperLogger.warning("DEVICE_SYNC_PENDING", "Failed to sync device $scopedDeviceId to Supabase immediately: ${e.message}")
         }
 
         newDevice.toDomain()
@@ -281,11 +362,15 @@ class PersonRepositoryImpl @Inject constructor(
         deviceId: String,
         contact: com.example.callog.data.provider.ContactDto
     ): PersonResolutionResult = withContext(Dispatchers.IO) {
+        val tenant = requireActiveTenant(refresh = false)
         val primaryPhone = contact.phoneNumbers.firstOrNull() ?: ""
         val normalizedNumber = PhoneNumberNormalizer.normalize(primaryPhone)
 
         if (normalizedNumber.isBlank()) {
-            val localEntity = resolveAndAttachContactUseCase(contact, deviceId)
+            val localEntity = database.withTransaction {
+                verifyBoundSessionLocked(tenant)
+                resolveAndAttachContactUseCase(contact, deviceId, tenant.tenantId)
+            }
             return@withContext PersonResolutionResult(
                 personId = localEntity.id,
                 isFromRemote = false
@@ -321,9 +406,13 @@ class PersonRepositoryImpl @Inject constructor(
                         aliasName = contact.name.ifBlank { "Unknown Contact" },
                         phoneNumber = primaryPhone,
                         normalizedNumber = normalizedNumber,
-                        syncStatus = "PENDING"
+                        syncStatus = "PENDING",
+                        tenantId = tenant.tenantId
                     )
-                    personDao.insertAlias(aliasEntity)
+                    database.withTransaction {
+                        verifyBoundSessionLocked(tenant)
+                        personDao.insertAlias(aliasEntity)
+                    }
                 }
                 return@withContext PersonResolutionResult(
                     personId = existingPerson.id,
@@ -336,7 +425,7 @@ class PersonRepositoryImpl @Inject constructor(
 
         val device = getOrCreateCurrentDevice()
         val request = PersonResolutionRequest(
-            deviceId = deviceId,
+            deviceId = device.id,
             androidContactId = contact.contactId,
             aliasName = contact.name.ifBlank { "Unknown Contact" },
             phoneNumber = primaryPhone,
@@ -346,9 +435,11 @@ class PersonRepositoryImpl @Inject constructor(
             deviceIdentifier = device.deviceIdentifier
         )
 
-        val remoteResult = supabaseService.resolveAndAttachContactRemote(request)
+        val remoteResult = supabaseService.resolveAndAttachContactRemote(request, explicitTenant = tenant)
         if (remoteResult.isSuccess) {
             val res = remoteResult.getOrThrow()
+            val effectiveDeviceId = res.deviceId?.takeIf { it.isNotBlank() } ?: device.id
+
             // 1. Authoritative server Person: upsert into local Room
             val existing = personDao.getPersonById(res.personId)
             val personEntity = (existing ?: PersonEntity(
@@ -356,10 +447,10 @@ class PersonRepositoryImpl @Inject constructor(
                 displayName = contact.name.ifBlank { "Unknown Contact" },
                 createdAt = System.currentTimeMillis(),
                 updatedAt = System.currentTimeMillis(),
-                syncStatus = "SYNCED"
-            )).copy(updatedAt = System.currentTimeMillis(), syncStatus = "SYNCED")
+                syncStatus = "SYNCED",
+                tenantId = tenant.tenantId
+            )).copy(updatedAt = System.currentTimeMillis(), syncStatus = "SYNCED", tenantId = tenant.tenantId)
 
-            // Check if alias or phone was previously linked to a temporary local offline personId
             val existingPhoneRecord = personDao.findPhoneNumberByNormalized(normalizedNumber)
             val oldPersonId = existingAlias?.personId ?: existingPhoneRecord?.personId
 
@@ -368,15 +459,16 @@ class PersonRepositoryImpl @Inject constructor(
             contact.phoneNumbers.forEachIndexed { index, rawPhone ->
                 val norm = PhoneNumberNormalizer.normalize(rawPhone)
                 if (norm.isNotEmpty()) {
-                    val existingPhone = if (norm == normalizedNumber) existingPhoneRecord else personDao.findPhoneNumberByNormalized(norm)
+                    val existingPhoneRow = if (norm == normalizedNumber) existingPhoneRecord else personDao.findPhoneNumberByNormalized(norm)
                     val phoneEntity = PhoneNumberEntity(
-                        id = if (index == 0 && res.phoneNumberId != null) res.phoneNumberId else (existingPhone?.id ?: UUID.randomUUID().toString()),
+                        id = if (index == 0 && res.phoneNumberId != null) res.phoneNumberId else (existingPhoneRow?.id ?: UUID.randomUUID().toString()),
                         personId = res.personId,
                         phoneNumber = rawPhone,
                         normalizedNumber = norm,
-                        phoneType = if (index == 0) "PRIMARY" else (existingPhone?.phoneType ?: "OTHER"),
+                        phoneType = if (index == 0) "PRIMARY" else (existingPhoneRow?.phoneType ?: "OTHER"),
                         isPrimary = index == 0,
-                        syncStatus = "SYNCED"
+                        syncStatus = "SYNCED",
+                        tenantId = tenant.tenantId
                     )
                     phoneEntities.add(phoneEntity)
                 }
@@ -387,20 +479,35 @@ class PersonRepositoryImpl @Inject constructor(
             val aliasEntity = ContactAliasEntity(
                 id = aliasId,
                 personId = res.personId,
-                deviceId = deviceId,
+                deviceId = effectiveDeviceId,
                 androidContactId = contact.contactId,
                 aliasName = contact.name.ifBlank { "Unknown Contact" },
                 phoneNumber = primaryPhone,
                 normalizedNumber = normalizedNumber,
-                syncStatus = "SYNCED"
+                syncStatus = "SYNCED",
+                tenantId = tenant.tenantId
             )
 
-            // Atomic insert within a single database transaction to prevent UI invalidation storms
-            personDao.insertPersonWithDetails(personEntity, phoneEntities, aliasEntity)
-
-            // If alias or phone was previously linked to a temporary local offline personId, merge & delete the stale person
-            if (oldPersonId != null && oldPersonId != res.personId) {
-                mergeAndCleanupStalePerson(oldPersonId, res.personId)
+            // Atomic insert within a single tenant-verified database transaction
+            database.withTransaction {
+                verifyBoundSessionLocked(tenant)
+                if (effectiveDeviceId != device.id) {
+                    personDao.insertDevicesIgnore(
+                        listOf(
+                            DeviceEntity(
+                                id = effectiveDeviceId,
+                                deviceName = device.deviceName,
+                                devicePhone = device.devicePhone,
+                                deviceIdentifier = device.deviceIdentifier,
+                                tenantId = tenant.tenantId
+                            )
+                        )
+                    )
+                }
+                personDao.insertPersonWithDetails(personEntity, phoneEntities, aliasEntity)
+                if (oldPersonId != null && oldPersonId != res.personId) {
+                    mergeAndCleanupStalePerson(oldPersonId, res.personId)
+                }
             }
 
             PersonResolutionResult(
@@ -410,8 +517,10 @@ class PersonRepositoryImpl @Inject constructor(
                 isFromRemote = true
             )
         } else {
-            // Offline or network error: fallback to local use case & mark sync as PENDING
-            val localEntity = resolveAndAttachContactUseCase(contact, deviceId)
+            val localEntity = database.withTransaction {
+                verifyBoundSessionLocked(tenant)
+                resolveAndAttachContactUseCase(contact, device.id, tenant.tenantId)
+            }
             PersonResolutionResult(
                 personId = localEntity.id,
                 isFromRemote = false
@@ -440,36 +549,6 @@ class PersonRepositoryImpl @Inject constructor(
             val err = deltaResult.exceptionOrNull() ?: Exception("Global delta sync failed")
             DeveloperLogger.error("PersonRepositoryImpl", "Delta sync failed: ${err.message}", exception = err)
             return@withContext Result.failure(err)
-        }
-
-        // Also refresh global leads as before
-        try {
-            val leadsRes = supabaseService.fetchGlobalLeads()
-            val leads = leadsRes.getOrNull()
-            if (!leads.isNullOrEmpty()) {
-                val leadsToInsert = leads.map { l ->
-                    LeadEntity(
-                        id = l.id,
-                        personId = l.personId,
-                        status = l.status.uppercase(),
-                        priority = l.priority.uppercase(),
-                        feedback = l.feedback,
-                        feedbackRating = l.feedbackRating,
-                        notes = l.notes,
-                        ownerId = l.ownerId,
-                        source = l.source.uppercase(),
-                        nextFollowUpAt = l.nextFollowUpAt?.let { parseTimestamp(it) },
-                        isArchived = l.isArchived,
-                        archivedAt = l.archivedAt?.let { parseTimestamp(it) },
-                        createdAt = parseTimestamp(l.createdAt),
-                        updatedAt = parseTimestamp(l.updatedAt),
-                        syncStatus = "SYNCED"
-                    )
-                }
-                leadDao.insertLeads(leadsToInsert.distinctBy { it.id })
-            }
-        } catch (e: Exception) {
-            DeveloperLogger.warning("LEAD_SYNC_NON_FATAL", "Non-fatal error updating leads: ${e.message}")
         }
 
         Result.success(getAllPeople())
@@ -524,10 +603,16 @@ class PersonRepositoryImpl @Inject constructor(
     }
 
     private suspend fun executeDeltaSyncPass(forceFull: Boolean): Result<SyncResult> {
+        val tenant = try {
+            requireActiveTenant(refresh = true)
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
         _syncState.value = ContactSyncState.Syncing("Syncing remote device directory...", 0)
-        // Ensure all remote devices exist in Room before applying aliases (prevents FK constraint code 787)
+        // Ensure all remote devices for THIS tenant exist in Room before applying aliases (prevents FK code 787)
         try {
-            val remoteDevices = supabaseService.fetchGlobalDevices().getOrNull().orEmpty()
+            val remoteDevices = supabaseService.fetchGlobalDevices(explicitTenant = tenant).getOrNull().orEmpty()
             if (remoteDevices.isNotEmpty()) {
                 val deviceEntities = remoteDevices
                     .filter { it.id.isNotBlank() }
@@ -539,11 +624,15 @@ class PersonRepositoryImpl @Inject constructor(
                             deviceIdentifier = d.deviceIdentifier.ifBlank { d.id },
                             createdAt = parseTimestamp(d.createdAt),
                             updatedAt = parseTimestamp(d.updatedAt),
-                            lastSyncAt = d.lastSyncAt?.let { parseTimestamp(it) }
+                            lastSyncAt = d.lastSyncAt?.let { parseTimestamp(it) },
+                            tenantId = tenant.tenantId
                         )
                     }
                 if (deviceEntities.isNotEmpty()) {
-                    personDao.insertDevicesIgnore(deviceEntities)
+                    database.withTransaction {
+                        verifyBoundSessionLocked(tenant)
+                        personDao.insertDevicesIgnore(deviceEntities)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -561,7 +650,10 @@ class PersonRepositoryImpl @Inject constructor(
         if (shouldFullSync) {
             DeveloperLogger.info("DELTA_SYNC_INITIAL", "Executing full initial contact synchronization (forceFull=$forceFull, isStale=$isStale).")
             if (forceFull || isStale) {
-                personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
+                database.withTransaction {
+                    verifyBoundSessionLocked(tenant)
+                    personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
+                }
             }
         }
 
@@ -590,7 +682,8 @@ class PersonRepositoryImpl @Inject constructor(
                     sinceUpdatedAt = currentSinceUpdatedAt,
                     sinceId = currentSinceId,
                     pageSize = DEFAULT_PAGE_SIZE,
-                    bypassRpcStaleCheck = usePostgrestFullSync
+                    bypassRpcStaleCheck = usePostgrestFullSync,
+                    explicitTenant = tenant
                 )
                 if (fetchResult.isSuccess) {
                     pageResponse = fetchResult.getOrThrow()
@@ -621,13 +714,15 @@ class PersonRepositoryImpl @Inject constructor(
                     hasResetForStaleCursor = true
                     usePostgrestFullSync = true
                     DeveloperLogger.warning("SERVER_STALE_CURSOR", "Server indicated tombstone retention boundary exceeded. Switching to full PostgREST keyset sync.")
-                    personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
+                    database.withTransaction {
+                        verifyBoundSessionLocked(tenant)
+                        personDao.clearAllSyncedContacts(SYNC_ENTITY_GLOBAL_CONTACTS)
+                    }
                     currentSinceUpdatedAt = null
                     currentSinceId = null
                     pageIndex = 0
                     continue
                 } else {
-                    // Mid-pagination stale boundary hit on RPC: seamlessly switch to PostgREST keyset pagination from current cursor
                     usePostgrestFullSync = true
                     pageIndex--
                     continue
@@ -640,16 +735,19 @@ class PersonRepositoryImpl @Inject constructor(
                 val serverTs = parseTimestamp(pageResponse.serverTimestamp)
                 val lastUp = savedCursor?.lastUpdatedAt ?: serverTs
                 val lastId = savedCursor?.lastId ?: ""
-                personDao.saveSyncCursor(
-                    SyncCursorEntity(
-                        entityType = SYNC_ENTITY_GLOBAL_CONTACTS,
-                        lastUpdatedAt = lastUp,
-                        lastId = lastId,
-                        serverTimestamp = serverTs,
-                        lastSyncCompletedAt = System.currentTimeMillis(),
-                        requiresFullSync = false
+                database.withTransaction {
+                    verifyBoundSessionLocked(tenant)
+                    personDao.saveSyncCursor(
+                        SyncCursorEntity(
+                            entityType = SYNC_ENTITY_GLOBAL_CONTACTS,
+                            lastUpdatedAt = lastUp,
+                            lastId = lastId,
+                            serverTimestamp = serverTs,
+                            lastSyncCompletedAt = System.currentTimeMillis(),
+                            requiresFullSync = false
+                        )
                     )
-                )
+                }
                 break
             }
 
@@ -674,7 +772,8 @@ class PersonRepositoryImpl @Inject constructor(
                             createdAt = parseTimestamp(c.createdAt),
                             updatedAt = pUpdatedAt,
                             syncStatus = "SYNCED",
-                            deletedAt = null
+                            deletedAt = null,
+                            tenantId = tenant.tenantId
                         )
                     )
                     totalUpserted++
@@ -693,7 +792,8 @@ class PersonRepositoryImpl @Inject constructor(
                                     createdAt = parseTimestamp(pn.createdAt),
                                     syncStatus = "SYNCED",
                                     updatedAt = pn.updatedAt?.let { parseTimestamp(it) } ?: pUpdatedAt,
-                                    deletedAt = pn.deletedAt?.let { parseTimestamp(it) }
+                                    deletedAt = pn.deletedAt?.let { parseTimestamp(it) },
+                                    tenantId = tenant.tenantId
                                 )
                             )
                         }
@@ -714,7 +814,8 @@ class PersonRepositoryImpl @Inject constructor(
                                     createdAt = parseTimestamp(al.createdAt),
                                     syncStatus = "SYNCED",
                                     updatedAt = al.updatedAt?.let { parseTimestamp(it) } ?: pUpdatedAt,
-                                    deletedAt = al.deletedAt?.let { parseTimestamp(it) }
+                                    deletedAt = al.deletedAt?.let { parseTimestamp(it) },
+                                    tenantId = tenant.tenantId
                                 )
                             )
                         }
@@ -736,7 +837,7 @@ class PersonRepositoryImpl @Inject constructor(
                 requiresFullSync = false
             )
 
-            // Ensure any deviceId referenced by incoming aliases exists in Room (prevents SQLite FK code 787)
+            // Ensure any deviceId referenced by incoming aliases exists in Room for this tenant (prevents FK code 787)
             val missingDevicePlaceholders = aliasesToUpsert
                 .map { it.deviceId.trim() }
                 .filter { it.isNotBlank() }
@@ -746,20 +847,24 @@ class PersonRepositoryImpl @Inject constructor(
                         id = devId,
                         deviceName = "Remote Device ($devId)",
                         devicePhone = "",
-                        deviceIdentifier = devId
+                        deviceIdentifier = devId,
+                        tenantId = tenant.tenantId
                     )
                 }
 
-            // Atomic Room batch application: devices + data commit + cursor checkpoint in single transaction
+            // Atomic tenant-verified Room batch application: aborts cleanly if account/company switched mid-pagination
             try {
-                personDao.applySyncBatch(
-                    peopleToUpsert = peopleToUpsert.distinctBy { it.id },
-                    phoneNumbersToUpsert = phonesToUpsert.distinctBy { it.normalizedNumber },
-                    aliasesToUpsert = aliasesToUpsert.distinctBy { "${it.deviceId}_${it.androidContactId}_${it.normalizedNumber}" },
-                    peopleIdsToDelete = peopleIdsToDelete,
-                    cursor = newCursor,
-                    devicesToEnsure = missingDevicePlaceholders
-                )
+                database.withTransaction {
+                    verifyBoundSessionLocked(tenant)
+                    personDao.applySyncBatch(
+                        peopleToUpsert = peopleToUpsert.distinctBy { it.id },
+                        phoneNumbersToUpsert = phonesToUpsert.distinctBy { it.normalizedNumber },
+                        aliasesToUpsert = aliasesToUpsert.distinctBy { "${it.deviceId}_${it.androidContactId}_${it.normalizedNumber}" },
+                        peopleIdsToDelete = peopleIdsToDelete,
+                        cursor = newCursor,
+                        devicesToEnsure = missingDevicePlaceholders
+                    )
+                }
                 DeveloperLogger.info("DELTA_PAGE_COMMITTED", "Committed page $pageIndex (${contacts.size} records) to Room. Next cursor: (updated_at=$checkpointUpdatedAt, id=$checkpointId).")
             } catch (dbErr: Exception) {
                 DeveloperLogger.error("ROOM_BATCH_COMMIT_FAILED", "Failed applying sync batch to Room: ${dbErr.message}", exception = dbErr)
@@ -797,13 +902,15 @@ class PersonRepositoryImpl @Inject constructor(
         notes: String?
     ): Result<Person> = withContext(Dispatchers.IO) {
         return@withContext try {
+            val tenant = requireActiveTenant(refresh = false)
             val normalized = PhoneNumberNormalizer.normalize(phone)
             val remoteRes = supabaseService.createGlobalPerson(
                 name = name,
                 phone = phone,
                 normalizedPhone = normalized,
                 company = company,
-                notes = notes
+                notes = notes,
+                explicitTenant = tenant
             )
             val personId = if (remoteRes.isSuccess) {
                 remoteRes.getOrThrow().id
@@ -819,22 +926,27 @@ class PersonRepositoryImpl @Inject constructor(
                 notes = notes?.trim()?.ifBlank { null },
                 createdAt = now,
                 updatedAt = now,
-                syncStatus = if (remoteRes.isSuccess) "SYNCED" else "PENDING"
+                syncStatus = if (remoteRes.isSuccess) "SYNCED" else "PENDING",
+                tenantId = tenant.tenantId
             )
-            personDao.insertPerson(entity)
 
-            if (normalized.isNotBlank()) {
-                val phoneEntity = PhoneNumberEntity(
-                    id = UUID.randomUUID().toString(),
-                    personId = personId,
-                    phoneNumber = phone.trim(),
-                    normalizedNumber = normalized,
-                    phoneType = "PRIMARY",
-                    isPrimary = true,
-                    createdAt = now,
-                    syncStatus = if (remoteRes.isSuccess) "SYNCED" else "PENDING"
-                )
-                personDao.insertPhoneNumber(phoneEntity)
+            database.withTransaction {
+                verifyBoundSessionLocked(tenant)
+                personDao.insertPerson(entity)
+                if (normalized.isNotBlank()) {
+                    val phoneEntity = PhoneNumberEntity(
+                        id = UUID.randomUUID().toString(),
+                        personId = personId,
+                        phoneNumber = phone.trim(),
+                        normalizedNumber = normalized,
+                        phoneType = "PRIMARY",
+                        isPrimary = true,
+                        createdAt = now,
+                        syncStatus = if (remoteRes.isSuccess) "SYNCED" else "PENDING",
+                        tenantId = tenant.tenantId
+                    )
+                    personDao.insertPhoneNumber(phoneEntity)
+                }
             }
 
             val created = personDao.getPersonWithDetailsById(personId)?.toDomain()

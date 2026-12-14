@@ -270,6 +270,10 @@ class FirestoreRepositoryImpl @Inject constructor(
         firestoreService.saveCustomRecordingPath(path)
     }
 
+    override fun getSalesCallsCutoffMillis(): Long {
+        return firestoreService.getSalesCallsCutoffMillis()
+    }
+
     private suspend fun insertTraceback(call: CallEntity, contactName: String) {
         try {
             val ownerPhone = firestoreService.getDevicePhoneNumber()

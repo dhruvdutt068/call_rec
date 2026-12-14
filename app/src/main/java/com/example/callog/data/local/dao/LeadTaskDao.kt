@@ -8,6 +8,9 @@ import androidx.room.Update
 import com.example.callog.data.local.entity.LeadTaskEntity
 import kotlinx.coroutines.flow.Flow
 
+private const val ACTIVE_TENANT_LEADS =
+    "leadId IN (SELECT id FROM leads_master WHERE tenantId = (SELECT tenantId FROM crm_session WHERE slot = 1 AND enabled = 1))"
+
 @Dao
 interface LeadTaskDao {
 
@@ -20,28 +23,28 @@ interface LeadTaskDao {
     @Update
     suspend fun updateTask(task: LeadTaskEntity)
 
-    @Query("SELECT * FROM lead_tasks ORDER BY dueAt ASC")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS ORDER BY dueAt ASC")
     fun getAllTasksFlow(): Flow<List<LeadTaskEntity>>
 
-    @Query("SELECT * FROM lead_tasks WHERE fkAssignee = :assigneeId ORDER BY dueAt ASC")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS AND fkAssignee = :assigneeId ORDER BY dueAt ASC")
     fun getTasksForAssigneeFlow(assigneeId: String): Flow<List<LeadTaskEntity>>
 
-    @Query("SELECT * FROM lead_tasks ORDER BY dueAt ASC")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS ORDER BY dueAt ASC")
     suspend fun getAllTasks(): List<LeadTaskEntity>
 
-    @Query("SELECT * FROM lead_tasks WHERE leadId = :leadId ORDER BY dueAt ASC")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS AND leadId = :leadId ORDER BY dueAt ASC")
     fun getTasksForLeadFlow(leadId: Long): Flow<List<LeadTaskEntity>>
 
-    @Query("SELECT * FROM lead_tasks WHERE leadId = :leadId AND fkAssignee = :assigneeId ORDER BY dueAt ASC")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS AND leadId = :leadId AND fkAssignee = :assigneeId ORDER BY dueAt ASC")
     fun getTasksForLeadAndAssigneeFlow(leadId: Long, assigneeId: String): Flow<List<LeadTaskEntity>>
 
-    @Query("SELECT * FROM lead_tasks WHERE leadId = :leadId ORDER BY dueAt ASC")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS AND leadId = :leadId ORDER BY dueAt ASC")
     suspend fun getTasksForLead(leadId: Long): List<LeadTaskEntity>
 
-    @Query("SELECT * FROM lead_tasks WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS AND id = :id LIMIT 1")
     suspend fun getTaskById(id: Long): LeadTaskEntity?
 
-    @Query("SELECT * FROM lead_tasks WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM lead_tasks WHERE $ACTIVE_TENANT_LEADS AND id = :id LIMIT 1")
     fun getTaskByIdFlow(id: Long): Flow<LeadTaskEntity?>
 
     @Query("SELECT * FROM lead_tasks WHERE syncStatus != 'SYNCED' ORDER BY updatedAt ASC")
@@ -59,7 +62,7 @@ interface LeadTaskDao {
             completedByName = :completedByName,
             updatedAt = :updatedAt,
             syncStatus = :syncStatus
-        WHERE id = :id
+        WHERE id = :id AND $ACTIVE_TENANT_LEADS
         """
     )
     suspend fun updateTaskCompletion(

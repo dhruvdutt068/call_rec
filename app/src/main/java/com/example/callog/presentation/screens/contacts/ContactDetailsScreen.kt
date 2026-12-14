@@ -12,13 +12,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,22 +38,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.example.callog.domain.model.LeadPriority
-import com.example.callog.domain.model.LeadStatus
 import com.example.callog.presentation.components.ContactAvatar
-import com.example.callog.presentation.components.CrmFieldChange
-import com.example.callog.presentation.components.CrmUpdateConfirmationDialog
 import com.example.callog.presentation.components.CustomRingtoneCard
 import com.example.callog.presentation.components.ExpressiveEmptyState
 import com.example.callog.presentation.components.ExpressiveLoadingView
 import com.example.callog.presentation.components.GlassyCard
-import com.example.callog.presentation.components.LeadStatusPill
-import com.example.callog.presentation.components.LocalLeadDraft
-import com.example.callog.presentation.components.PendingCrmUpdate
-import com.example.callog.presentation.components.PriorityPill
-import com.example.callog.presentation.components.UnsavedChangesActionBar
 import com.example.callog.presentation.components.UnsavedChangesLeaveDialog
-import com.example.callog.presentation.components.buildLocalLeadDraftChanges
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.CallViewModel
 import com.example.callog.presentation.viewmodel.ContactDetailUiState
@@ -132,20 +120,8 @@ fun ContactDetailsScreen(
         }
     }
 
-    var showEditNotesDialog by remember { mutableStateOf(false) }
-    var notesInput by remember { mutableStateOf("") }
-
-    var showFeedbackDialog by remember { mutableStateOf(false) }
-    var feedbackInput by remember { mutableStateOf("") }
-    var feedbackRatingInput by remember { mutableStateOf(5) }
-
-    var showFollowUpDialog by remember { mutableStateOf(false) }
-
-    var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
     var hasUnsavedMasterDraft by remember { mutableStateOf(false) }
-    var hasUnsavedLocalDraft by remember { mutableStateOf(false) }
     var showUnsavedLeaveDialog by remember { mutableStateOf(false) }
-    val hasAnyUnsavedDraft = hasUnsavedMasterDraft || hasUnsavedLocalDraft
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -159,14 +135,14 @@ fun ContactDetailsScreen(
     }
 
     val handleBackNavigation: () -> Unit = {
-        if (hasAnyUnsavedDraft) {
+        if (hasUnsavedMasterDraft) {
             showUnsavedLeaveDialog = true
         } else {
             onBackClick()
         }
     }
 
-    BackHandler(enabled = hasAnyUnsavedDraft) {
+    BackHandler(enabled = hasUnsavedMasterDraft) {
         showUnsavedLeaveDialog = true
     }
 
@@ -261,7 +237,6 @@ fun ContactDetailsScreen(
             is ContactDetailUiState.Success -> {
                 val contact = state.contact
                 val person = state.person
-                val lead = state.lead
                 val masterProfile = state.leadMasterProfile
                 val contactCallLogs = state.interactionHistory
                 val primaryPhone = contact.phoneNumbers.firstOrNull().orEmpty()
@@ -490,190 +465,7 @@ fun ContactDetailsScreen(
                         )
                     }
 
-                    // 3. Legacy Local CRM Card — ONLY shown when contact is NOT yet in leads_master
-                    //    (avoids duplicate status/notes cards and replaces the cramped 6-way segmented control with clean scrollable chips)
-                    if (masterProfile == null && person != null) {
-                        item {
-                            var localDraft by remember(lead?.status, lead?.priority) {
-                                mutableStateOf(LocalLeadDraft.fromLead(lead))
-                            }
-                            val localDraftChanges = remember(lead, localDraft) {
-                                buildLocalLeadDraftChanges(lead, localDraft)
-                            }
-                            LaunchedEffect(localDraftChanges.isNotEmpty()) {
-                                hasUnsavedLocalDraft = localDraftChanges.isNotEmpty()
-                            }
-                            DisposableEffect(Unit) {
-                                onDispose { hasUnsavedLocalDraft = false }
-                            }
-
-                            GlassyCard {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Quick Local Status",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        LeadStatusPill(status = localDraft.status)
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        LeadStatus.entries.forEach { status ->
-                                            val selected = localDraft.status == status
-                                            FilterChip(
-                                                selected = selected,
-                                                onClick = { localDraft = localDraft.copy(status = status) },
-                                                label = {
-                                                    Text(
-                                                        text = status.name.lowercase().replaceFirstChar { it.uppercase() },
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Priority",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        PriorityPill(priority = localDraft.priority.name)
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        LeadPriority.entries.forEach { priority ->
-                                            val selected = localDraft.priority == priority
-                                            FilterChip(
-                                                selected = selected,
-                                                onClick = { localDraft = localDraft.copy(priority = priority) },
-                                                label = {
-                                                    Text(
-                                                        text = priority.name.lowercase().replaceFirstChar { it.uppercase() },
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-
-                                    UnsavedChangesActionBar(
-                                        changeCount = localDraftChanges.size,
-                                        onDiscard = { localDraft = LocalLeadDraft.fromLead(lead) },
-                                        onUpdateClick = {
-                                            pendingConfirmation = PendingCrmUpdate(
-                                                title = "Confirm Lead Update",
-                                                description = "Review the changes below before updating lead details.",
-                                                changes = localDraftChanges,
-                                                confirmButtonLabel = "Confirm Update",
-                                                onConfirm = { detailsViewModel.applyLocalLeadDraft(localDraft) }
-                                            )
-                                        }
-                                    )
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "NEXT FOLLOW-UP",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            val followUpText = lead?.nextFollowUpAt?.let {
-                                                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(it))
-                                            } ?: "Not scheduled"
-                                            Text(
-                                                text = followUpText,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = if (lead?.nextFollowUpAt != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        FilledTonalButton(
-                                            onClick = { showFollowUpDialog = true },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            shape = CallogShapes.interactive
-                                        ) {
-                                            Icon(Icons.Default.EditCalendar, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Set Date", maxLines = 1, softWrap = false)
-                                        }
-                                    }
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "LOCAL NOTES",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = lead?.notes?.ifBlank { null } ?: "No notes added yet.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (lead?.notes.isNullOrBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                notesInput = lead?.notes ?: ""
-                                                showEditNotesDialog = true
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit Notes", tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. Contact Information Card
+                    // 3. Contact Information Card
                     if (contact.phoneNumbers.isNotEmpty() || contact.emails.isNotEmpty()) {
                         item {
                             GlassyCard {
@@ -710,80 +502,7 @@ fun ContactDetailsScreen(
                         }
                     }
 
-                    // 5. Client Feedback Card (only when a person record exists)
-                    if (person != null) {
-                        item {
-                            GlassyCard {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Client Feedback",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        TextButton(
-                                            onClick = {
-                                                feedbackInput = lead?.feedback ?: ""
-                                                feedbackRatingInput = lead?.feedbackRating ?: 5
-                                                showFeedbackDialog = true
-                                            }
-                                        ) {
-                                            Text(if (lead?.feedback.isNullOrBlank() && lead?.feedbackRating == null) "Rate" else "Edit")
-                                        }
-                                    }
-                                    if (lead?.feedback.isNullOrBlank() && lead?.feedbackRating == null) {
-                                        Text(
-                                            text = "No client feedback recorded yet.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    } else {
-                                        if (lead?.feedbackRating != null) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                repeat(5) { index ->
-                                                    val isFilled = index < (lead.feedbackRating ?: 0)
-                                                    Icon(
-                                                        imageVector = if (isFilled) Icons.Default.Star else Icons.Default.StarBorder,
-                                                        contentDescription = null,
-                                                        tint = if (isFilled) CallogSemanticColors.LeadWarm else MaterialTheme.colorScheme.outlineVariant,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "${lead.feedbackRating}/5",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = CallogSemanticColors.LeadWarm,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                        if (!lead?.feedback.isNullOrBlank()) {
-                                            Text(
-                                                text = "\"${lead?.feedback}\"",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 6. Cross-Device Aliases
+                    // 4. Cross-Device Aliases
                     if (state.aliases.isNotEmpty()) {
                         item {
                             GlassyCard {
@@ -933,211 +652,12 @@ fun ContactDetailsScreen(
         }
     }
 
-    // --- Dialogs ---
-
-    if (showEditNotesDialog) {
-        AlertDialog(
-            onDismissRequest = { showEditNotesDialog = false },
-            title = { Text("Edit Local Notes", style = CallogTypography.sectionTitle) },
-            text = {
-                OutlinedTextField(
-                    value = notesInput,
-                    onValueChange = { notesInput = it },
-                    label = { Text("Deal / Client Notes") },
-                    shape = CallogShapes.card,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val currentLead = (uiState as? ContactDetailUiState.Success)?.lead
-                        pendingConfirmation = PendingCrmUpdate(
-                            title = "Confirm Notes Update",
-                            description = "Review the updated local notes before saving.",
-                            changes = listOf(
-                                CrmFieldChange(
-                                    label = "Local Notes",
-                                    oldValue = currentLead?.notes?.ifBlank { "None" } ?: "None",
-                                    newValue = notesInput.trim().ifBlank { "None" }
-                                )
-                            ),
-                            confirmButtonLabel = "Confirm Save",
-                            onConfirm = {
-                                detailsViewModel.updateLeadNotes(notesInput.trim())
-                                showEditNotesDialog = false
-                            }
-                        )
-                    },
-                    shape = CallogShapes.interactive
-                ) { Text("Save Notes") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showEditNotesDialog = false },
-                    shape = CallogShapes.interactive
-                ) { Text("Cancel") }
-            },
-            shape = CallogShapes.dialog
-        )
-    }
-
-    if (showFeedbackDialog) {
-        AlertDialog(
-            onDismissRequest = { showFeedbackDialog = false },
-            title = { Text("Client Feedback & Rating", style = CallogTypography.sectionTitle) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Rating (1-5 stars):", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        (1..5).forEach { star ->
-                            IconButton(
-                                onClick = { feedbackRatingInput = star },
-                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (star <= feedbackRatingInput) Icons.Default.Star else Icons.Default.StarBorder,
-                                    contentDescription = "$star stars",
-                                    tint = if (star <= feedbackRatingInput) CallogSemanticColors.LeadWarm else MaterialTheme.colorScheme.outlineVariant,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = feedbackInput,
-                        onValueChange = { feedbackInput = it },
-                        label = { Text("Feedback Details") },
-                        shape = CallogShapes.card,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp)
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val currentLead = (uiState as? ContactDetailUiState.Success)?.lead
-                        pendingConfirmation = PendingCrmUpdate(
-                            title = "Confirm Client Feedback",
-                            description = "Review client rating and feedback before saving to CRM.",
-                            changes = listOf(
-                                CrmFieldChange(
-                                    label = "Rating",
-                                    oldValue = currentLead?.feedbackRating?.let { "$it/5" } ?: "Not rated",
-                                    newValue = "$feedbackRatingInput/5"
-                                ),
-                                CrmFieldChange(
-                                    label = "Feedback",
-                                    oldValue = currentLead?.feedback?.ifBlank { "None" } ?: "None",
-                                    newValue = feedbackInput.trim().ifBlank { "None" }
-                                )
-                            ),
-                            confirmButtonLabel = "Confirm Submit",
-                            onConfirm = {
-                                detailsViewModel.updateLeadFeedback(feedbackInput.trim(), feedbackRatingInput)
-                                showFeedbackDialog = false
-                            }
-                        )
-                    },
-                    shape = CallogShapes.interactive
-                ) { Text("Submit", fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showFeedbackDialog = false },
-                    shape = CallogShapes.interactive
-                ) { Text("Cancel") }
-            },
-            shape = CallogShapes.dialog
-        )
-    }
-
-    if (showFollowUpDialog) {
-        val currentLead = (uiState as? ContactDetailUiState.Success)?.lead
-        val oldFollowUp = currentLead?.nextFollowUpAt?.let {
-            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(it))
-        } ?: "Not scheduled"
-        val requestFollowUpConfirm: (String, Long?) -> Unit = { label, millis ->
-            val newText = millis?.let {
-                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(it))
-            } ?: "Cleared (Not scheduled)"
-            pendingConfirmation = PendingCrmUpdate(
-                title = "Confirm Follow-Up Update",
-                description = "Confirm scheduling follow-up ($label).",
-                changes = listOf(
-                    CrmFieldChange("Next Follow-Up", oldValue = oldFollowUp, newValue = newText)
-                ),
-                confirmButtonLabel = "Confirm Update",
-                onConfirm = {
-                    detailsViewModel.updateLeadFollowUp(millis)
-                    showFollowUpDialog = false
-                }
-            )
-        }
-        AlertDialog(
-            onDismissRequest = { showFollowUpDialog = false },
-            title = { Text("Schedule Follow-Up", style = CallogTypography.sectionTitle) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Quick follow-up presets:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FilledTonalButton(
-                        onClick = {
-                            requestFollowUpConfirm("Tomorrow", System.currentTimeMillis() + 24 * 60 * 60 * 1000L)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CallogShapes.interactive
-                    ) { Text("Tomorrow (+24 hours)") }
-                    FilledTonalButton(
-                        onClick = {
-                            requestFollowUpConfirm("In 3 Days", System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CallogShapes.interactive
-                    ) { Text("In 3 Days") }
-                    FilledTonalButton(
-                        onClick = {
-                            requestFollowUpConfirm("Next Week", System.currentTimeMillis() + 7 * 24 * 60 * 60 * 1000L)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CallogShapes.interactive
-                    ) { Text("Next Week (+7 days)") }
-                    OutlinedButton(
-                        onClick = {
-                            requestFollowUpConfirm("Clear Follow-Up", null)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CallogShapes.interactive,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    ) { Text("Clear Follow-Up") }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showFollowUpDialog = false }) { Text("Close") }
-            },
-            shape = CallogShapes.dialog
-        )
-    }
-
-    CrmUpdateConfirmationDialog(
-        pending = pendingConfirmation,
-        onDismiss = { pendingConfirmation = null }
-    )
-
     UnsavedChangesLeaveDialog(
         visible = showUnsavedLeaveDialog,
         onStay = { showUnsavedLeaveDialog = false },
         onDiscardAndLeave = {
             showUnsavedLeaveDialog = false
             hasUnsavedMasterDraft = false
-            hasUnsavedLocalDraft = false
             onBackClick()
         }
     )

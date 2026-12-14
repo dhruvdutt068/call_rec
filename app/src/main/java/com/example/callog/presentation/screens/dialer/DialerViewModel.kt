@@ -12,8 +12,12 @@ import com.example.callog.core.telecom.TelecomDialerManager
 import com.example.callog.core.telecom.TelecomRoleHelper
 import com.example.callog.domain.model.CallLogEntry
 import com.example.callog.domain.model.Lead
+import com.example.callog.domain.model.LeadMasterSummary
+import com.example.callog.domain.model.LeadPriority
+import com.example.callog.domain.model.LeadSource
+import com.example.callog.domain.model.LeadStatus
 import com.example.callog.domain.model.Person
-import com.example.callog.domain.repository.LeadRepository
+import com.example.callog.domain.repository.LeadMasterRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.service.SyncManager
 import com.example.callog.domain.service.simulator.CallSimulatorManager
@@ -33,7 +37,7 @@ import javax.inject.Inject
 class DialerViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val personRepository: PersonRepository,
-    private val leadRepository: LeadRepository,
+    private val leadMasterRepository: LeadMasterRepository,
     private val simRepository: SimRepository,
     private val t9SearchEngine: T9SearchEngine,
     private val telecomDialerManager: TelecomDialerManager,
@@ -73,7 +77,7 @@ class DialerViewModel @Inject constructor(
     private val allPeople: StateFlow<List<Person>> = personRepository.getAllPeopleFlow()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    private val allLeads: StateFlow<List<Lead>> = leadRepository.getAllLeadsFlow()
+    private val allLeadSummaries: StateFlow<List<LeadMasterSummary>> = leadMasterRepository.observeAllLeads()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val callLogs: StateFlow<List<CallLogEntry>> = combine(
@@ -95,12 +99,27 @@ class DialerViewModel @Inject constructor(
     val t9Results: StateFlow<List<T9MatchResult>> = combine(
         _inputNumber,
         allPeople,
-        allLeads
-    ) { query, people, leads ->
+        allLeadSummaries
+    ) { query, people, leadSummaries ->
         if (query.isBlank()) {
             emptyList()
         } else {
-            val leadsMap = leads.associateBy { it.personId }
+            val summaryByPhone = leadSummaries
+                .filter { it.lead.normalizedMobile.isNotBlank() }
+                .associateBy { it.lead.normalizedMobile }
+            val leadsMap = HashMap<String, Lead>()
+            for (person in people) {
+                val matched = person.phoneNumbers.firstNotNullOfOrNull { summaryByPhone[it.normalizedNumber] }
+                if (matched != null) {
+                    leadsMap[person.id] = Lead(
+                        id = "LM_${matched.lead.id}",
+                        personId = person.id,
+                        status = LeadStatus.fromString(matched.statusName),
+                        priority = LeadPriority.MEDIUM,
+                        source = LeadSource.fromString(matched.sourceName ?: matched.lead.leadSource)
+                    )
+                }
+            }
             t9SearchEngine.search(query, people, leadsMap, limit = 15)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

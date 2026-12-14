@@ -4,20 +4,29 @@ import android.util.Log
 import androidx.room.withTransaction
 import com.example.callog.core.diagnostics.DeveloperLogger
 import com.example.callog.data.local.database.CallVaultDatabase
+import com.example.callog.data.local.entity.CrmSessionEntity
+import com.example.callog.data.provider.ManualRingtoneOverrideStore
 import com.example.callog.data.remote.FirestoreService
 import com.example.callog.data.remote.SupabaseService
 import com.example.callog.domain.model.AuthSessionState
+import com.example.callog.domain.model.OrganizationMembership
 import com.example.callog.domain.repository.AuthRepository
+import com.example.callog.domain.repository.RingtoneRepository
+import com.example.callog.domain.service.SyncManager
+import dagger.Lazy
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -30,11 +39,15 @@ import javax.inject.Singleton
 class AuthRepositoryImpl @Inject constructor(
     private val supabaseService: SupabaseService,
     private val firestoreService: FirestoreService,
-    private val database: CallVaultDatabase
+    private val database: CallVaultDatabase,
+    private val syncManager: Lazy<SyncManager>,
+    private val ringtoneRepository: Lazy<RingtoneRepository>,
+    private val manualRingtoneOverrideStore: Lazy<ManualRingtoneOverrideStore>
 ) : AuthRepository {
 
     private val TAG = "AuthRepositoryImpl"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val switchMutex = Mutex()
 
     private val _authState = MutableStateFlow<AuthSessionState>(AuthSessionState.Loading)
     override val authState: StateFlow<AuthSessionState> = _authState.asStateFlow()
@@ -59,13 +72,13 @@ class AuthRepositoryImpl @Inject constructor(
                         }
                         is SessionStatus.NotAuthenticated -> {
                             _authState.value = AuthSessionState.Unauthenticated
+                            database.crmSessionDao().setEnabled(false)
                         }
                         else -> {
-                            // RefreshFailure / transient network errors: keep existing authenticated
-                            // session if tokens are still present locally, otherwise mark unauthenticated.
                             val existingSession = auth.currentSessionOrNull()
                             if (existingSession == null) {
                                 _authState.value = AuthSessionState.Unauthenticated
+                                database.crmSessionDao().setEnabled(false)
                             }
                         }
                     }
@@ -80,6 +93,8 @@ class AuthRepositoryImpl @Inject constructor(
     private suspend fun resolveAuthenticatedState(session: UserSession): AuthSessionState.Authenticated {
         val user = session.user
         val userId = user?.id.orEmpty()
+        // Block any previous account's cached data before resolving the new profile.
+        database.crmSessionDao().lockOtherAccounts(userId)
         val email = user?.email.orEmpty()
         val metaFullName = user?.userMetadata?.get("full_name")?.jsonPrimitive?.contentOrNull.orEmpty()
         val metaPhone = user?.userMetadata?.get("phone")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -90,13 +105,41 @@ class AuthRepositoryImpl @Inject constructor(
             null
         }
 
+        if (profile?.isActive == false) database.crmSessionDao().setEnabled(false)
+
+        val organizations = if (userId.isNotBlank() && profile?.isActive != false) {
+            supabaseService.listMyOrganizations().getOrNull().orEmpty()
+        } else {
+            emptyList()
+        }
+
+        val activeOrg = organizations.firstOrNull { it.isActive } ?: organizations.firstOrNull()
+        val boundSession = database.crmSessionDao().current()?.takeIf { it.userId == userId }
+        val resolvedTenantId = activeOrg?.tenantId
+            ?: boundSession?.tenantId
+            ?: profile?.defaultTenantId
+        val resolvedRoles = activeOrg?.roles?.takeIf { it.isNotEmpty() }
+            ?: profile?.roles
+            ?: emptyList()
+
+        // If the device has no bound crm_session yet and we resolved an active tenant, bind it now
+        if (boundSession == null && !resolvedTenantId.isNullOrBlank() && profile?.isActive != false && userId.isNotBlank()) {
+            runCatching {
+                database.crmSessionDao().bind(CrmSessionEntity(userId, resolvedTenantId, enabled = true))
+            }
+        }
+
         return AuthSessionState.Authenticated(
             userId = userId,
             email = profile?.email?.ifBlank { email } ?: email,
             fullName = profile?.fullName?.ifBlank { metaFullName } ?: metaFullName,
             phone = profile?.phone?.ifBlank { metaPhone } ?: metaPhone,
-            roles = profile?.roles ?: emptyList(),
-            isActive = profile?.isActive ?: true
+            roles = resolvedRoles,
+            isActive = profile?.isActive ?: true,
+            activeTenantId = resolvedTenantId,
+            activeTenantName = activeOrg?.name,
+            activeTenantSlug = activeOrg?.slug,
+            organizations = organizations
         )
     }
 
@@ -131,7 +174,6 @@ class AuthRepositoryImpl @Inject constructor(
                 _authState.value = AuthSessionState.Unauthenticated
                 false
             } else {
-                // Attempt refresh if access token is missing or near expiry
                 if (session.accessToken.isBlank()) {
                     try {
                         auth.refreshCurrentSession()
@@ -146,6 +188,29 @@ class AuthRepositoryImpl @Inject constructor(
             Log.e(TAG, "ensureValidSession failed: ${e.message}", e)
             false
         }
+    }
+
+    private suspend fun verifyActiveTenantForSession(userId: String): Result<Pair<String, List<OrganizationMembership>>> {
+        val orgsResult = supabaseService.listMyOrganizations()
+        if (orgsResult.isSuccess) {
+            val orgs = orgsResult.getOrDefault(emptyList())
+            val active = orgs.firstOrNull { it.isActive } ?: orgs.firstOrNull()
+            if (active == null) {
+                return Result.failure(
+                    IllegalStateException("Your account is not assigned to an active company yet. Please contact your administrator.")
+                )
+            }
+            return Result.success(active.tenantId to orgs)
+        }
+        // Fallback during rollout if list_my_organizations() is not yet deployed
+        val resolved = runCatching { supabaseService.resolveTenant() }.getOrNull()
+            ?: return Result.failure(
+                IllegalStateException("Your account is not assigned to an active company yet. Please contact your administrator.")
+            )
+        if (resolved.userId != userId) {
+            return Result.failure(IllegalStateException("Account changed during sign-in."))
+        }
+        return Result.success(resolved.tenantId to emptyList())
     }
 
     override suspend fun signInWithEmail(
@@ -175,7 +240,27 @@ class AuthRepositoryImpl @Inject constructor(
                 )
             }
 
-            val authenticatedState = resolveAuthenticatedState(session)
+            val tenantVerification = verifyActiveTenantForSession(userId)
+            if (tenantVerification.isFailure) {
+                auth.signOut()
+                _authState.value = AuthSessionState.Unauthenticated
+                return@withContext Result.failure(
+                    tenantVerification.exceptionOrNull()
+                        ?: IllegalStateException("Your account is not assigned to an active company yet.")
+                )
+            }
+            val (activeTenantId, orgs) = tenantVerification.getOrThrow()
+
+            val authenticatedState = resolveAuthenticatedState(session).let { base ->
+                val activeOrg = orgs.firstOrNull { it.tenantId == activeTenantId } ?: orgs.firstOrNull()
+                base.copy(
+                    activeTenantId = activeTenantId,
+                    activeTenantName = activeOrg?.name ?: base.activeTenantName,
+                    activeTenantSlug = activeOrg?.slug ?: base.activeTenantSlug,
+                    roles = activeOrg?.roles?.takeIf { it.isNotEmpty() } ?: base.roles,
+                    organizations = if (orgs.isNotEmpty()) orgs else base.organizations
+                )
+            }
             if (!authenticatedState.isActive) {
                 auth.signOut()
                 _authState.value = AuthSessionState.Unauthenticated
@@ -184,13 +269,23 @@ class AuthRepositoryImpl @Inject constructor(
                 )
             }
 
-            // Fresh sign-in: clear any cached CRM tables from a prior session/account before activating this user
-            clearCachedCrmData()
+            // Cancel any in-flight sync workers BEFORE wiping Room so old tenant pages cannot commit into new session
+            runCatching { syncManager.get().cancelAllSync() }
+
+            val previousUserId = firestoreService.getLastSignedInUserId()
+            val isAccountSwitch = previousUserId.isNotBlank() && previousUserId != authenticatedState.userId
+            clearCachedCrmData(
+                recordCallCutoff = isAccountSwitch,
+                bindSession = CrmSessionEntity(authenticatedState.userId, activeTenantId, enabled = true)
+            )
             _authState.value = authenticatedState
-            // Fresh sign-in: sync local device prefs strictly from this user's profile (clearing stale values from any previous rep)
+            firestoreService.saveLastSignedInUserId(authenticatedState.userId)
             firestoreService.saveDeviceOwnerName(authenticatedState.fullName)
             firestoreService.saveDevicePhoneNumber(authenticatedState.phone)
-            DeveloperLogger.success("AUTH_SIGN_IN", "Signed in to Supabase as ${authenticatedState.email}")
+            DeveloperLogger.success(
+                "AUTH_SIGN_IN",
+                "Signed in to Supabase as ${authenticatedState.email} (org=${authenticatedState.activeTenantName ?: activeTenantId})"
+            )
             Result.success(authenticatedState)
         } catch (e: Exception) {
             Log.e(TAG, "Supabase sign-in failed: ${e.message}", e)
@@ -228,17 +323,43 @@ class AuthRepositoryImpl @Inject constructor(
                 }
             }
 
-            // Persist entered owner name / phone locally for seamless onboarding
-            if (trimmedName.isNotBlank()) firestoreService.saveDeviceOwnerName(trimmedName)
-            if (trimmedPhone.isNotBlank()) firestoreService.saveDevicePhoneNumber(trimmedPhone)
-
             val session = auth.currentSessionOrNull()
             if (session != null) {
-                val authenticatedState = resolveAuthenticatedState(session)
+                val userId = session.user?.id.orEmpty()
+                runCatching { syncManager.get().cancelAllSync() }
+                val tenantVerification = verifyActiveTenantForSession(userId)
+                if (tenantVerification.isFailure) {
+                    auth.signOut()
+                    clearCachedCrmData(recordCallCutoff = true, bindSession = null)
+                    _authState.value = AuthSessionState.Unauthenticated
+                    return@withContext Result.failure(
+                        IllegalStateException("Account created, but no active company is assigned yet. Please contact your administrator.")
+                    )
+                }
+                val (activeTenantId, orgs) = tenantVerification.getOrThrow()
+                val authenticatedState = resolveAuthenticatedState(session).let { base ->
+                    val activeOrg = orgs.firstOrNull { it.tenantId == activeTenantId } ?: orgs.firstOrNull()
+                    base.copy(
+                        activeTenantId = activeTenantId,
+                        activeTenantName = activeOrg?.name ?: base.activeTenantName,
+                        activeTenantSlug = activeOrg?.slug ?: base.activeTenantSlug,
+                        roles = activeOrg?.roles?.takeIf { it.isNotEmpty() } ?: base.roles,
+                        organizations = if (orgs.isNotEmpty()) orgs else base.organizations
+                    )
+                }
+                clearCachedCrmData(
+                    recordCallCutoff = true,
+                    bindSession = CrmSessionEntity(authenticatedState.userId, activeTenantId, enabled = true)
+                )
+                firestoreService.saveLastSignedInUserId(authenticatedState.userId)
+                if (trimmedName.isNotBlank()) firestoreService.saveDeviceOwnerName(trimmedName)
+                if (trimmedPhone.isNotBlank()) firestoreService.saveDevicePhoneNumber(trimmedPhone)
                 _authState.value = authenticatedState
                 DeveloperLogger.success("AUTH_SIGN_UP", "Registered & signed in as ${authenticatedState.email}")
                 Result.success(true)
             } else {
+                if (trimmedName.isNotBlank()) firestoreService.saveDeviceOwnerName(trimmedName)
+                if (trimmedPhone.isNotBlank()) firestoreService.saveDevicePhoneNumber(trimmedPhone)
                 DeveloperLogger.info("AUTH_SIGN_UP_PENDING_CONFIRMATION", "Registered $trimmedEmail; awaiting email verification")
                 Result.success(false)
             }
@@ -265,28 +386,129 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun signOut(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { syncManager.get().cancelAllSync() }
         return@withContext try {
             supabaseService.getAuth().signOut()
-            clearCachedCrmData()
+            clearCachedCrmData(recordCallCutoff = true, bindSession = null)
             _authState.value = AuthSessionState.Unauthenticated
-            DeveloperLogger.info("AUTH_SIGN_OUT", "Signed out of Supabase and cleared cached CRM tables")
+            DeveloperLogger.info("AUTH_SIGN_OUT", "Signed out of Supabase and cleared all cached tenant tables")
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Supabase sign-out failed: ${e.message}", e)
-            clearCachedCrmData()
+            clearCachedCrmData(recordCallCutoff = true, bindSession = null)
             _authState.value = AuthSessionState.Unauthenticated
             Result.failure(e)
         }
     }
 
-    private suspend fun clearCachedCrmData() {
+    override suspend fun refreshOrganizations(): Result<List<OrganizationMembership>> = withContext(Dispatchers.IO) {
+        val current = _authState.value as? AuthSessionState.Authenticated
+            ?: return@withContext Result.failure(IllegalStateException("Sign in before loading organizations."))
+        val res = supabaseService.listMyOrganizations()
+        res.onSuccess { orgs ->
+            val activeOrg = orgs.firstOrNull { it.isActive } ?: orgs.firstOrNull()
+            _authState.value = current.copy(
+                activeTenantId = activeOrg?.tenantId ?: current.activeTenantId,
+                activeTenantName = activeOrg?.name ?: current.activeTenantName,
+                activeTenantSlug = activeOrg?.slug ?: current.activeTenantSlug,
+                roles = activeOrg?.roles?.takeIf { it.isNotEmpty() } ?: current.roles,
+                organizations = orgs
+            )
+        }
+        res
+    }
+
+    override suspend fun getPendingUnsyncedCount(): Int = withContext(Dispatchers.IO) {
+        runCatching {
+            database.leadMasterDao().getPendingLeadsMaster().size +
+                database.leadTaskDao().getPendingSyncTasks().size +
+                database.leadNoteDao().getPendingSyncNotes().size +
+                database.leadConsultationDao().getPendingSyncConsultations().size +
+                database.leadRequirementDao().getPendingSyncRequirements().size +
+                database.salesCallDao().getPendingSalesCalls().size
+        }.getOrDefault(0)
+    }
+
+    override suspend fun switchOrganization(targetTenantId: String): Result<AuthSessionState.Authenticated> = withContext(Dispatchers.IO) {
+        switchMutex.withLock {
+            val current = _authState.value as? AuthSessionState.Authenticated
+                ?: return@withContext Result.failure(IllegalStateException("Sign in before switching organizations."))
+            val userId = current.userId.trim()
+            if (userId.isBlank() || targetTenantId.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Invalid user or organization ID."))
+            }
+
+            val existingSession = database.crmSessionDao().current()
+            if (existingSession != null && existingSession.enabled && existingSession.userId == userId && existingSession.tenantId == targetTenantId && current.activeTenantId == targetTenantId) {
+                return@withContext Result.success(current)
+            }
+
+            // 1. Stop any in-flight background sync workers before changing server tenant context
+            runCatching { syncManager.get().cancelAllSync() }
+
+            // 2. Authoritative server-side active tenant switch (validates active membership)
+            val switchRes = supabaseService.setActiveTenant(targetTenantId)
+            if (switchRes.isFailure) {
+                return@withContext Result.failure(
+                    switchRes.exceptionOrNull() ?: IllegalStateException("Unable to switch company.")
+                )
+            }
+            val switchedOrg = switchRes.getOrThrow()
+
+            // 3. Refresh full membership list (with updated is_active flags & per-tenant roles)
+            val refreshedOrgs = supabaseService.listMyOrganizations().getOrNull()
+                ?: current.organizations.map { org ->
+                    if (org.tenantId == targetTenantId) switchedOrg.copy(isActive = true)
+                    else org.copy(isActive = false)
+                }
+
+            // 4. Atomically wipe prior company's local cache and bind the new company in Room
+            clearCachedCrmData(
+                recordCallCutoff = true,
+                bindSession = CrmSessionEntity(userId = userId, tenantId = targetTenantId, enabled = true),
+                clearSalespersonIdentity = false
+            )
+
+            // 5. Publish updated auth state with new company metadata & per-tenant roles
+            val updatedState = current.copy(
+                roles = switchedOrg.roles.takeIf { it.isNotEmpty() } ?: current.roles,
+                activeTenantId = switchedOrg.tenantId,
+                activeTenantName = switchedOrg.name,
+                activeTenantSlug = switchedOrg.slug,
+                organizations = refreshedOrgs
+            )
+            _authState.value = updatedState
+
+            DeveloperLogger.success(
+                "TENANT_SWITCHED",
+                "Switched active organization to ${switchedOrg.name} (${switchedOrg.tenantId}); local cache reset & sync scheduled."
+            )
+
+            // 6. Immediately hydrate the newly selected company
+            runCatching { syncManager.get().startSync() }
+
+            Result.success(updatedState)
+        }
+    }
+
+    override fun observeCrmSession(): Flow<CrmSessionEntity?> = database.crmSessionDao().observeCurrent()
+
+    internal suspend fun clearCachedCrmData(
+        recordCallCutoff: Boolean = false,
+        bindSession: CrmSessionEntity? = null,
+        clearSalespersonIdentity: Boolean = true
+    ) {
         try {
-            // Clear local salesperson identity so the next rep signing in on this device completes onboarding cleanly
-            firestoreService.saveDeviceOwnerName("")
-            firestoreService.saveDevicePhoneNumber("")
+            if (clearSalespersonIdentity) {
+                firestoreService.saveDeviceOwnerName("")
+                firestoreService.saveDevicePhoneNumber("")
+            }
+            if (recordCallCutoff) {
+                firestoreService.saveSalesCallsCutoffMillis(System.currentTimeMillis())
+            }
             database.withTransaction {
+                database.crmSessionDao().clear()
                 database.leadMasterDao().clearAll()
-                database.leadMasterDao().deleteSyncCursor("LEADS_MASTER")
                 database.leadTaskDao().clearAll()
                 database.leadNoteDao().clearAll()
                 database.leadConsultationDao().clearAll()
@@ -296,9 +518,23 @@ class AuthRepositoryImpl @Inject constructor(
                 database.teamMemberDao().clearAll()
                 database.nextActionDao().clearAll()
                 database.leadSourceDao().clearAll()
+                database.salesCallDao().clearAll()
+                database.personDao().clearAllContactIdentityData()
+                database.personDao().clearAllSyncCursors()
+                database.conversationDao().clearAll()
+                database.reminderDao().clearAll()
+                database.syncLogDao().clearLogs()
+                database.tracebackDao().clearAll()
+                database.recordingLogDao().clearAllLogs()
+                database.callDao().clearAllPersonIds()
+                if (bindSession != null) {
+                    database.crmSessionDao().bind(bindSession)
+                }
             }
+            runCatching { ringtoneRepository.get().clearPersonSpecificRingtones() }
+            runCatching { manualRingtoneOverrideStore.get().clearAll() }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed clearing cached CRM tables on sign-out: ${e.message}")
+            Log.w(TAG, "Failed clearing cached tenant tables: ${e.message}")
         }
     }
 
@@ -325,7 +561,6 @@ class AuthRepositoryImpl @Inject constructor(
             return@withContext Result.failure(IllegalArgumentException("Name and mobile number are required."))
         }
 
-        // Always persist locally first so onboarding completes reliably even offline
         firestoreService.saveDeviceOwnerName(trimmedName)
         firestoreService.saveDevicePhoneNumber(trimmedPhone)
 
@@ -335,7 +570,6 @@ class AuthRepositoryImpl @Inject constructor(
             val userId = session?.user?.id.orEmpty()
 
             if (userId.isNotBlank()) {
-                // Best-effort sync to Supabase Auth user metadata (persists across devices out of the box)
                 runCatching {
                     auth.updateUser {
                         data = buildJsonObject {
@@ -347,7 +581,6 @@ class AuthRepositoryImpl @Inject constructor(
                     Log.w(TAG, "Auth metadata profile sync skipped: ${err.message}")
                 }
 
-                // Best-effort sync to public.user_profiles table
                 supabaseService.updateUserProfile(userId, trimmedName, trimmedPhone).onFailure { err ->
                     Log.w(TAG, "public.user_profiles update skipped (check UPDATE policy): ${err.message}")
                 }

@@ -11,14 +11,17 @@ import com.example.callog.core.telecom.RingtoneController
 import com.example.callog.core.telecom.TelecomDialerManager
 import com.example.callog.data.local.dao.ReminderWithCall
 import com.example.callog.data.local.entity.CallEntity
+import com.example.callog.data.local.entity.LeadMasterEntity
+import com.example.callog.data.local.entity.LeadStatusEntity
 import com.example.callog.data.local.entity.ReminderEntity
 import com.example.callog.data.provider.ContactDto
+import com.example.callog.data.provider.ContactRingtoneSyncManager
 import com.example.callog.data.telecom.CallNotificationManager
+import com.example.callog.data.telecom.MediaStoreRingtoneExporter
 import com.example.callog.data.telecom.TelecomCallController
 import com.example.callog.domain.call.*
 import com.example.callog.domain.model.*
 import com.example.callog.domain.repository.CallRepository
-import com.example.callog.domain.repository.LeadRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.repository.RingtonePolicy
 import com.example.callog.domain.service.CallSessionManager
@@ -38,7 +41,7 @@ class OutgoingCallFlowTest {
     private lateinit var callSessionManager: CallSessionManager
     private lateinit var dialerManager: TelecomDialerManager
     private lateinit var fakePersonRepository: FakePersonRepository
-    private lateinit var fakeLeadRepository: FakeLeadRepository
+    private lateinit var fakeLeadMasterDao: ContactRingtoneSyncTest.FakeLeadMasterDao
     private lateinit var fakeCallRepository: FakeCallRepository
     private lateinit var fakeSimRepository: FakeSimRepository
     private lateinit var fakeRingtoneController: FakeRingtoneController
@@ -57,7 +60,21 @@ class OutgoingCallFlowTest {
         }
 
         fakePersonRepository = FakePersonRepository()
-        fakeLeadRepository = FakeLeadRepository()
+        fakeLeadMasterDao = ContactRingtoneSyncTest.FakeLeadMasterDao()
+        val fakeLeadStatusDao = ContactRingtoneSyncTest.FakeLeadStatusDao().apply {
+            statuses.addAll(
+                listOf(
+                    LeadStatusEntity(id = 1L, name = "HOT"),
+                    LeadStatusEntity(id = 2L, name = "WARM"),
+                    LeadStatusEntity(id = 3L, name = "COLD")
+                )
+            )
+        }
+        val fakeSyncManager = ContactRingtoneSyncManager(
+            context = fakeContext,
+            mediaStoreRingtoneExporter = MediaStoreRingtoneExporter(fakeContext, ContactRingtoneSyncTest.FakeRingtoneRepository()),
+            leadStatusDao = fakeLeadStatusDao
+        )
         fakeCallRepository = FakeCallRepository()
         fakeSimRepository = FakeSimRepository(fakeContext)
         fakeRingtoneController = FakeRingtoneController(fakeContext)
@@ -83,7 +100,6 @@ class OutgoingCallFlowTest {
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepository,
-            leadRepository = fakeLeadRepository,
             callRepository = fakeCallRepository,
             simRepository = fakeSimRepository,
             ringtoneController = fakeRingtoneController,
@@ -95,7 +111,9 @@ class OutgoingCallFlowTest {
             contactsProvider = com.example.callog.data.provider.ContactsProvider(fakeContext),
             dialerRoleManager = com.example.callog.domain.service.DialerRoleManager(fakeContext),
             callRecordingController = CallSessionManagerTest.FakeCallRecordingController(),
-            recordingRepository = CallSessionManagerTest.FakeRecordingRepository()
+            recordingRepository = CallSessionManagerTest.FakeRecordingRepository(),
+            contactRingtoneSyncManager = fakeSyncManager,
+            leadMasterDao = fakeLeadMasterDao
         )
 
         callSessionManager.registerTelecomController(fakeTelecomController)
@@ -121,13 +139,14 @@ class OutgoingCallFlowTest {
         fakePersonRepository.people[normalized] = person
         fakePersonRepository.peopleById[person.id] = person
 
-        val lead = Lead(
-            id = "lead_client_1",
-            personId = person.id,
-            status = LeadStatus.HOT,
-            priority = LeadPriority.URGENT
+        fakeLeadMasterDao.leads.add(
+            LeadMasterEntity(
+                id = 1L,
+                leadName = "Anita Desai",
+                normalizedMobile = normalized,
+                fkLeadStatus = 1L
+            )
         )
-        fakeLeadRepository.leads[person.id] = lead
 
         // Step 1: User places outgoing call via SIM 2 (Work SIM)
         callSessionManager.startOutgoingCall(dialedNumber, simSlot = 1)
@@ -141,7 +160,7 @@ class OutgoingCallFlowTest {
         assertEquals("Anita Desai", activeSession?.callerDisplayName)
         assertEquals("Desai Capital", activeSession?.companyName)
         assertEquals(LeadStatus.HOT, activeSession?.crmStatus)
-        assertEquals(LeadPriority.URGENT, activeSession?.priority)
+        assertEquals(LeadPriority.MEDIUM, activeSession?.priority)
         assertEquals("Airtel Business", activeSession?.simInfo?.carrierName)
         assertEquals(1, activeSession?.simInfo?.slotIndex)
     }
@@ -363,25 +382,6 @@ class OutgoingCallFlowTest {
         override suspend fun syncGlobalContactsFromSupabase(): Result<List<Person>> = Result.success(emptyList())
         override suspend fun createGlobalContact(name: String, phone: String, company: String?, notes: String?): Result<Person> =
             Result.success(Person(id = "p1", displayName = name, companyName = company, notes = notes, phoneNumbers = listOf(PhoneNumber("pn1", "p1", phone, phone))))
-    }
-
-    class FakeLeadRepository : LeadRepository {
-        val leads = mutableMapOf<String, Lead>()
-
-        override fun getLeadForPersonFlow(personId: String): Flow<Lead?> = flowOf(leads[personId])
-        override suspend fun getLeadForPerson(personId: String): Lead? = leads[personId]
-        override suspend fun getLeadById(id: String): Lead? = leads.values.find { it.id == id }
-        override fun getAllLeadsFlow(): Flow<List<Lead>> = flowOf(leads.values.toList())
-        override suspend fun getAllLeads(): List<Lead> = leads.values.toList()
-        override suspend fun saveLead(lead: Lead) { leads[lead.personId] = lead }
-        override suspend fun getOrCreateLeadForPerson(personId: String): Lead =
-            leads.getOrPut(personId) { Lead("L_$personId", personId) }
-        override suspend fun updateLeadStatus(personId: String, status: LeadStatus) {}
-        override suspend fun updateLeadPriority(personId: String, priority: LeadPriority) {}
-        override suspend fun updateLeadNotes(personId: String, notes: String) {}
-        override suspend fun updateLeadFeedback(personId: String, feedback: String, rating: Int?) {}
-        override suspend fun updateLeadFollowUp(personId: String, nextFollowUpAt: Long?) {}
-        override suspend fun archiveLead(personId: String) {}
     }
 
     class FakeCallRepository : CallRepository {

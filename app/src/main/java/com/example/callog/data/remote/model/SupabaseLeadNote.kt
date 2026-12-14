@@ -15,5 +15,6 @@ data class SupabaseLeadNote(
     @SerialName(Fields.AUTHOR_NAME) val authorName: String,
     @SerialName(Fields.AUTHOR_ROLE) val authorRole: String = "rep",
     @SerialName(Fields.CREATED_AT) val createdAt: String? = null,
-    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null
+    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )

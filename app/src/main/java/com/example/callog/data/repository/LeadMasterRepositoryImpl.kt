@@ -29,6 +29,8 @@ import com.example.callog.data.local.entity.SyncCursorEntity
 import com.example.callog.data.local.entity.TeamMemberEntity
 import com.example.callog.data.provider.ContactRingtoneSyncManager
 import com.example.callog.data.remote.SupabaseService
+import com.example.callog.data.remote.SupabaseTenant
+import com.example.callog.data.local.entity.CrmSessionEntity
 import com.example.callog.domain.model.AuthSessionState
 import com.example.callog.domain.model.CrmLookups
 import com.example.callog.domain.model.LeadAccessScope
@@ -195,6 +197,40 @@ class LeadMasterRepositoryImpl @Inject constructor(
             ?.userId
             ?.trim()
             ?.takeIf { it.isNotBlank() }
+
+    // A sync must re-check the server. Offline edits may reuse only this account's bound cache.
+    private suspend fun requireTenant(refresh: Boolean): SupabaseTenant {
+        val userId = checkNotNull(currentAuthenticatedUserId()) { "Sign in before opening leads." }
+        check(currentAccessScope() !is LeadAccessScope.None) { "CRM access is unavailable." }
+        val sessions = database.crmSessionDao()
+        if (!refresh) {
+            sessions.current()?.let {
+                check(it.enabled) { "Company access is paused. Refresh CRM before editing." }
+                return SupabaseTenant(it.userId, it.tenantId).also { tenant -> tenant.checkAccount(userId) }
+            }
+        }
+        val tenant = supabaseService.resolveTenant()
+        tenant?.checkAccount(userId)
+        // Commit the lock before reporting a changed or removed assignment. A network
+        // exception above leaves a previously verified offline cache untouched.
+        val usable = database.withTransaction {
+            check(currentAuthenticatedUserId() == userId) { "Account changed during sync." }
+            val bound = sessions.current()
+            when {
+                tenant == null || (bound != null && !bound.matches(tenant)) -> {
+                    sessions.setEnabled(false)
+                    false
+                }
+                else -> {
+                    if (bound == null) sessions.bind(CrmSessionEntity(userId, tenant.tenantId))
+                    else if (!bound.enabled) sessions.setEnabled(true)
+                    true
+                }
+            }
+        }
+        check(usable && tenant != null) { "Company access changed. Lead sync is paused." }
+        return tenant
+    }
 
     private fun isTaskAssignedToUser(task: LeadTaskEntity, userId: String?): Boolean =
         task.isAssignedTo(userId)
@@ -363,6 +399,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
         syncMutex.withLock {
             try {
                 val now = nowIsoUtc()
+                val tenant = requireTenant(refresh = false)
                 val mobileDouble = LeadMasterEntity.parseMobileDouble(rawPhone)
                 val norm = PhoneNumberNormalizer.normalize(rawPhone)
                 val scope = currentAccessScope()
@@ -386,6 +423,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 val hashKey = if (norm.isNotBlank()) "app_$norm" else null
                 val localEntity = LeadMasterEntity(
                     id = tempId,
+                    tenantId = tenant.tenantId,
                     fkHashKey = hashKey,
                     leadName = name.trim().ifBlank { null },
                     leadMobile = mobileDouble,
@@ -401,9 +439,13 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     syncStatus = "PENDING",
                     isLocalOnly = true
                 )
-                leadMasterDao.insertLeadMaster(localEntity)
+                database.withTransaction {
+                    tenant.checkAccount(currentAuthenticatedUserId())
+                    check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
+                    leadMasterDao.insertLeadMaster(localEntity)
+                }
 
-                val remoteRes = supabaseService.createLeadMaster(localEntity.toRemoteInsert(now))
+                val remoteRes = supabaseService.createLeadMaster(tenant, localEntity.toRemoteInsert(now))
                 if (remoteRes.isSuccess) {
                     val created = LeadMasterEntity.fromRemote(remoteRes.getOrThrow(), syncStatus = "SYNCED")
                     replaceLeadAndRemapChildrenAtomically(tempId, created)
@@ -420,13 +462,23 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
     }
 
+    private suspend fun editableTenant(leadId: Long): SupabaseTenant? {
+        if (currentAccessScope() is LeadAccessScope.None) return null
+        val session = database.crmSessionDao().current() ?: return null
+        if (!session.enabled || session.userId != currentAuthenticatedUserId()) return null
+        if (leadMasterDao.getLeadMasterById(leadId)?.tenantId != session.tenantId) return null
+        return SupabaseTenant(session.userId, session.tenantId)
+    }
+
     override suspend fun updateLeadStage(leadId: Long, newStageId: Long): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             leadMasterDao.updateLeadStage(leadId, newStageId, now, "PENDING")
             val lead = leadMasterDao.getLeadMasterById(leadId)
             if (lead != null && !lead.isLocalOnly && lead.id > 0) {
-                val res = supabaseService.updateLeadMasterStage(leadId, newStageId)
+                val res = supabaseService.updateLeadMasterStage(tenant, leadId, newStageId)
                 if (res.isSuccess) {
                     leadMasterDao.markSynced(leadId)
                     try {
@@ -440,11 +492,13 @@ class LeadMasterRepositoryImpl @Inject constructor(
 
     override suspend fun updateLeadStatus(leadId: Long, newStatusId: Long): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             leadMasterDao.updateLeadStatus(leadId, newStatusId, now, "PENDING")
             val lead = leadMasterDao.getLeadMasterById(leadId)
             if (lead != null && !lead.isLocalOnly && lead.id > 0) {
-                val res = supabaseService.updateLeadMasterStatus(leadId, newStatusId)
+                val res = supabaseService.updateLeadMasterStatus(tenant, leadId, newStatusId)
                 if (res.isSuccess) {
                     leadMasterDao.markSynced(leadId)
                     try {
@@ -462,6 +516,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
         salesOwnerId: String?
     ): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             leadMasterDao.updateLeadOwners(leadId, presalesOwnerId, salesOwnerId, now, "PENDING")
             val lead = leadMasterDao.getLeadMasterById(leadId)
@@ -472,7 +528,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     put(Fields.FK_SALES_OWNER, salesOwnerId?.let { JsonPrimitive(it) } ?: JsonNull)
                     put(Fields.UPDATED_AT, JsonPrimitive(now))
                 }
-                if (supabaseService.updateLeadMasterFields(leadId, patch).isSuccess) {
+                if (supabaseService.updateLeadMasterFields(tenant, leadId, patch).isSuccess) {
                     leadMasterDao.markSynced(leadId)
                 }
             }
@@ -486,6 +542,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
         nextActionAtIso: String?
     ): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             leadMasterDao.updateLeadNextAction(leadId, nextActionId, nextActionAtIso, now, "PENDING")
             val lead = leadMasterDao.getLeadMasterById(leadId)
@@ -495,7 +553,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     put(Fields.NEXT_ACTION_AT, nextActionAtIso?.let { JsonPrimitive(it) } ?: JsonNull)
                     put(Fields.UPDATED_AT, JsonPrimitive(now))
                 }
-                if (supabaseService.updateLeadMasterFields(leadId, patch).isSuccess) {
+                if (supabaseService.updateLeadMasterFields(tenant, leadId, patch).isSuccess) {
                     leadMasterDao.markSynced(leadId)
                 }
             }
@@ -511,6 +569,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
         visitStatus: Boolean?
     ): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             val current = leadMasterDao.getLeadMasterById(leadId)
                 ?: return@withContext Result.failure(IllegalArgumentException("Lead $leadId not found"))
@@ -545,7 +605,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     put(Fields.VISIT_STATUS, visitStatus?.let { JsonPrimitive(it) } ?: JsonNull)
                     put(Fields.UPDATED_AT, JsonPrimitive(now))
                 }
-                if (supabaseService.updateLeadMasterFields(leadId, patch).isSuccess) {
+                if (supabaseService.updateLeadMasterFields(tenant, leadId, patch).isSuccess) {
                     leadMasterDao.markSynced(leadId)
                 }
             }
@@ -556,12 +616,13 @@ class LeadMasterRepositoryImpl @Inject constructor(
     override suspend fun recordCallTouchpoint(rawPhone: String, callTimestampIso: String) = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             val lead = findLeadByPhone(rawPhone) ?: return@withContext
+            val tenant = editableTenant(lead.id) ?: return@withContext
             val existing = lead.lastCallContactedAt
             if (!existing.isNullOrBlank() && existing >= callTimestampIso) return@withContext
             val now = nowIsoUtc()
             leadMasterDao.updateTouchpoints(lead.id, lastCallAt = callTimestampIso, lastWaAt = null, updatedAt = now, syncStatus = "PENDING")
             if (!lead.isLocalOnly && lead.id > 0) {
-                val res = supabaseService.updateLeadMasterTouchpoint(lead.id, lastCallAt = callTimestampIso)
+                val res = supabaseService.updateLeadMasterTouchpoint(tenant, lead.id, lastCallAt = callTimestampIso)
                 if (res.isSuccess) {
                     leadMasterDao.markSynced(lead.id)
                 }
@@ -572,10 +633,11 @@ class LeadMasterRepositoryImpl @Inject constructor(
     override suspend fun recordWhatsAppTouchpoint(rawPhone: String, timestampIso: String) = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             val lead = findLeadByPhone(rawPhone) ?: return@withContext
+            val tenant = editableTenant(lead.id) ?: return@withContext
             val now = nowIsoUtc()
             leadMasterDao.updateTouchpoints(lead.id, lastCallAt = null, lastWaAt = timestampIso, updatedAt = now, syncStatus = "PENDING")
             if (!lead.isLocalOnly && lead.id > 0) {
-                val res = supabaseService.updateLeadMasterTouchpoint(lead.id, lastWaAt = timestampIso)
+                val res = supabaseService.updateLeadMasterTouchpoint(tenant, lead.id, lastWaAt = timestampIso)
                 if (res.isSuccess) {
                     leadMasterDao.markSynced(lead.id)
                 }
@@ -590,6 +652,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
         authorRole: String
     ): Result<LeadNoteEntity> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             val tempId = nextLocalTempId()
             val localNote = LeadNoteEntity(
@@ -605,7 +669,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
             )
             leadNoteDao.insertNote(localNote)
             if (leadId > 0) {
-                val res = supabaseService.createLeadNote(localNote.toRemoteInsert())
+                val res = supabaseService.createLeadNote(tenant, localNote.toRemoteInsert(tenant.tenantId))
                 if (res.isSuccess) {
                     val created = LeadNoteEntity.fromRemote(res.getOrThrow())
                     database.withTransaction {
@@ -627,6 +691,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
         assigneeId: String?
     ): Result<LeadTaskEntity> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             val tempId = nextLocalTempId()
             val resolvedAssigneeId = assigneeId?.trim()?.takeIf { it.isNotBlank() }
@@ -648,7 +714,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
             )
             leadTaskDao.insertTask(localTask)
             if (leadId > 0) {
-                val res = supabaseService.createLeadTask(localTask.toRemoteInsert())
+                val res = supabaseService.createLeadTask(tenant, localTask.toRemoteInsert(tenant.tenantId))
                 if (res.isSuccess) {
                     val created = LeadTaskEntity.fromRemote(res.getOrThrow())
                     database.withTransaction {
@@ -669,6 +735,10 @@ class LeadMasterRepositoryImpl @Inject constructor(
         completedByName: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val existingTask = leadTaskDao.getTaskById(taskId)
+                ?: return@withContext Result.failure(IllegalArgumentException("Task $taskId not found"))
+            val tenant = editableTenant(existingTask.leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Task unavailable for this company."))
             val now = nowIsoUtc()
             val status = if (completed) "completed" else "pending"
             val completedAt = if (completed) now else null
@@ -684,6 +754,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
             val task = leadTaskDao.getTaskById(taskId)
             if (task != null && !task.isLocalOnly && task.id > 0) {
                 val res = supabaseService.updateLeadTask(
+                    tenant = tenant,
                     taskId = taskId,
                     status = status,
                     outcome = outcome,
@@ -709,6 +780,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
     ): Result<LeadConsultationEntity> = withContext(Dispatchers.IO) {
         val safeDuration = durationMinutes.coerceIn(5, 480)
         syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             val tempId = nextLocalTempId()
             val local = LeadConsultationEntity(
@@ -730,7 +803,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
             )
             leadConsultationDao.insertConsultation(local)
             if (leadId > 0) {
-                val res = supabaseService.createLeadConsultation(local.toRemoteInsert())
+                val res = supabaseService.createLeadConsultation(tenant, local.toRemoteInsert(tenant.tenantId))
                 if (res.isSuccess) {
                     val created = LeadConsultationEntity.fromRemote(res.getOrThrow())
                     database.withTransaction {
@@ -750,11 +823,15 @@ class LeadMasterRepositoryImpl @Inject constructor(
         outcome: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
+            val existing = leadConsultationDao.getConsultationById(consultationId)
+                ?: return@withContext Result.failure(IllegalArgumentException("Consultation $consultationId not found"))
+            val tenant = editableTenant(existing.leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Consultation unavailable for this company."))
             val now = nowIsoUtc()
             leadConsultationDao.updateConsultationOutcome(consultationId, status, outcome, now, "PENDING")
             val item = leadConsultationDao.getConsultationById(consultationId)
             if (item != null && !item.isLocalOnly && item.id > 0) {
-                val res = supabaseService.updateLeadConsultationOutcome(consultationId, status, outcome)
+                val res = supabaseService.updateLeadConsultationOutcome(tenant, consultationId, status, outcome)
                 if (res.isSuccess) {
                     leadConsultationDao.markSynced(consultationId)
                 }
@@ -782,6 +859,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
 
         val savedLocal = syncMutex.withLock {
+            val tenant = editableTenant(leadId)
+                ?: return@withContext Result.failure(IllegalStateException("Lead unavailable for this company."))
             val now = nowIsoUtc()
             val existing = leadRequirementDao.getLatestRequirementForLead(leadId)
             val localId = existing?.id ?: nextLocalTempId()
@@ -808,9 +887,9 @@ class LeadMasterRepositoryImpl @Inject constructor(
 
             if (leadId > 0) {
                 val res = if (!isLocalOnly && localId > 0) {
-                    supabaseService.updateLeadRequirement(localId, localReq.toRemoteInsert())
+                    supabaseService.updateLeadRequirement(tenant, localId, localReq.toRemoteInsert(tenant.tenantId))
                 } else {
-                    supabaseService.createLeadRequirement(localReq.toRemoteInsert())
+                    supabaseService.createLeadRequirement(tenant, localReq.toRemoteInsert(tenant.tenantId))
                 }
                 if (res.isSuccess) {
                     val saved = LeadRequirementEntity.fromRemote(res.getOrThrow())
@@ -853,41 +932,52 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     return@withContext Result.success(0)
                 }
 
+                val tenant = requireTenant(refresh = true)
                 val now = nowIsoUtc()
                 // 1. Push pending local leads_master first (so child rows get authoritative remote lead_id)
-                pushPendingLeadsMasterLocked(now)
-                pushPendingTasksLocked()
-                pushPendingNotesLocked()
-                pushPendingConsultationsLocked()
-                pushPendingRequirementsLocked()
+                pushPendingLeadsMasterLocked(tenant, now)
+                pushPendingTasksLocked(tenant)
+                pushPendingNotesLocked(tenant)
+                pushPendingConsultationsLocked(tenant)
+                pushPendingRequirementsLocked(tenant)
 
                 // 2. Pull & atomically replace reference/lookup tables (purging deactivated rows)
-                supabaseService.fetchLeadStages().getOrNull()?.let { list ->
+                supabaseService.fetchLeadStages(tenant).getOrNull()?.let { list ->
                     database.withTransaction {
+                        tenant.checkAccount(currentAuthenticatedUserId())
+                        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                         leadStageDao.clearAll()
                         if (list.isNotEmpty()) leadStageDao.insertLeadStages(list.map { LeadStageEntity.fromRemote(it) })
                     }
                 }
-                supabaseService.fetchLeadStatuses().getOrNull()?.let { list ->
+                supabaseService.fetchLeadStatuses(tenant).getOrNull()?.let { list ->
                     database.withTransaction {
+                        tenant.checkAccount(currentAuthenticatedUserId())
+                        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                         leadStatusDao.clearAll()
                         if (list.isNotEmpty()) leadStatusDao.insertLeadStatuses(list.map { LeadStatusEntity.fromRemote(it) })
                     }
                 }
-                supabaseService.fetchTeamMembers().getOrNull()?.let { list ->
+                supabaseService.fetchTeamMembers(tenant).getOrNull()?.let { list ->
                     database.withTransaction {
+                        tenant.checkAccount(currentAuthenticatedUserId())
+                        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                         teamMemberDao.clearAll()
                         if (list.isNotEmpty()) teamMemberDao.insertTeamMembers(list.map { TeamMemberEntity.fromRemote(it) })
                     }
                 }
-                supabaseService.fetchNextActions().getOrNull()?.let { list ->
+                supabaseService.fetchNextActions(tenant).getOrNull()?.let { list ->
                     database.withTransaction {
+                        tenant.checkAccount(currentAuthenticatedUserId())
+                        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                         nextActionDao.clearAll()
                         if (list.isNotEmpty()) nextActionDao.insertNextActions(list.map { NextActionEntity.fromRemote(it) })
                     }
                 }
-                supabaseService.fetchLeadSources().getOrNull()?.let { list ->
+                supabaseService.fetchLeadSources(tenant).getOrNull()?.let { list ->
                     database.withTransaction {
+                        tenant.checkAccount(currentAuthenticatedUserId())
+                        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                         leadSourceDao.clearAll()
                         if (list.isNotEmpty()) leadSourceDao.insertLeadSources(list.map { LeadSourceEntity.fromRemote(it) })
                     }
@@ -911,18 +1001,21 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 }
 
                 val remoteLeadsRes = supabaseService.fetchAllLeadsMasterPaginated(
+                    tenant = tenant,
                     sinceUpdatedAt = sinceIso,
                     ownerUserId = scopedOwnerId,
                     pageSize = SYNC_PAGE_SIZE,
                     maxPages = SYNC_MAX_PAGES
                 )
-                val syncedLeadsCount = if (remoteLeadsRes.isSuccess) {
-                    val remoteLeads = remoteLeadsRes.getOrDefault(emptyList())
+                val syncedLeadsCount = run {
+                    val remoteLeads = remoteLeadsRes.getOrThrow()
                     val hitPaginationCap = remoteLeads.size >= (SYNC_PAGE_SIZE * SYNC_MAX_PAGES).toInt()
                     val remoteIdSet = remoteLeads.map { it.id }.toSet()
                     var insertedEntities: List<LeadMasterEntity> = emptyList()
 
                     database.withTransaction {
+                        tenant.checkAccount(currentAuthenticatedUserId())
+                        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                         val pendingIds = leadMasterDao.getPendingLeadsMaster().map { it.id }.toSet()
                         val entities = remoteLeads
                             .filter { it.id !in pendingIds }
@@ -965,17 +1058,19 @@ class LeadMasterRepositoryImpl @Inject constructor(
                         )
                     }
                     remoteLeads.size
-                } else 0
+                }
 
                 // 4. Pull child tables without clobbering pending local rows
                 val currentUserId = currentAuthenticatedUserId()
                 val pendingTaskIds = leadTaskDao.getPendingSyncTasks().map { it.id }.toSet()
                 if (currentUserId != null) {
-                    supabaseService.fetchLeadTasks(assigneeId = currentUserId, limit = 500).getOrNull()?.let { list ->
+                    supabaseService.fetchLeadTasks(tenant = tenant, assigneeId = currentUserId, limit = 500).getOrNull()?.let { list ->
                         val entities = list
                             .map { LeadTaskEntity.fromRemote(it) }
                             .filter { it.id !in pendingTaskIds && isTaskAssignedToUser(it, currentUserId) }
                         database.withTransaction {
+                            tenant.checkAccount(currentAuthenticatedUserId())
+                            check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                             leadTaskDao.deleteSyncedTasksNotAssignedTo(currentUserId)
                             if (entities.isNotEmpty()) leadTaskDao.insertTasks(entities)
                         }
@@ -983,21 +1078,39 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 }
 
                 val pendingNoteIds = leadNoteDao.getPendingSyncNotes().map { it.id }.toSet()
-                supabaseService.fetchLeadNotes(limit = 500).getOrNull()?.let { list ->
+                supabaseService.fetchLeadNotes(tenant = tenant, limit = 500).getOrNull()?.let { list ->
                     val entities = list.map { LeadNoteEntity.fromRemote(it) }.filter { it.id !in pendingNoteIds }
-                    if (entities.isNotEmpty()) leadNoteDao.insertNotes(entities)
+                    if (entities.isNotEmpty()) {
+                        database.withTransaction {
+                            tenant.checkAccount(currentAuthenticatedUserId())
+                            check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
+                            leadNoteDao.insertNotes(entities)
+                        }
+                    }
                 }
 
                 val pendingConsultIds = leadConsultationDao.getPendingSyncConsultations().map { it.id }.toSet()
-                supabaseService.fetchLeadConsultations(limit = 500).getOrNull()?.let { list ->
+                supabaseService.fetchLeadConsultations(tenant = tenant, limit = 500).getOrNull()?.let { list ->
                     val entities = list.map { LeadConsultationEntity.fromRemote(it) }.filter { it.id !in pendingConsultIds }
-                    if (entities.isNotEmpty()) leadConsultationDao.insertConsultations(entities)
+                    if (entities.isNotEmpty()) {
+                        database.withTransaction {
+                            tenant.checkAccount(currentAuthenticatedUserId())
+                            check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
+                            leadConsultationDao.insertConsultations(entities)
+                        }
+                    }
                 }
 
                 val pendingReqIds = leadRequirementDao.getPendingSyncRequirements().map { it.id }.toSet()
-                supabaseService.fetchLeadRequirements(limit = 500).getOrNull()?.let { list ->
+                supabaseService.fetchLeadRequirements(tenant = tenant, limit = 500).getOrNull()?.let { list ->
                     val entities = list.map { LeadRequirementEntity.fromRemote(it) }.filter { it.id !in pendingReqIds }
-                    if (entities.isNotEmpty()) leadRequirementDao.insertRequirements(entities)
+                    if (entities.isNotEmpty()) {
+                        database.withTransaction {
+                            tenant.checkAccount(currentAuthenticatedUserId())
+                            check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
+                            leadRequirementDao.insertRequirements(entities)
+                        }
+                    }
                 }
 
                 DeveloperLogger.success(
@@ -1015,6 +1128,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
 
     private suspend fun replaceLeadAndRemapChildrenAtomically(oldLeadId: Long, created: LeadMasterEntity) {
         database.withTransaction {
+            val draft = checkNotNull(leadMasterDao.getLeadMasterById(oldLeadId)) { "Lead cache changed during upload." }
+            check(draft.tenantId == created.tenantId)
             leadMasterDao.deleteLeadMaster(oldLeadId)
             leadMasterDao.insertLeadMaster(created)
             leadTaskDao.remapLeadId(oldLeadId, created.id)
@@ -1024,11 +1139,12 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun pushPendingLeadsMasterLocked(nowIso: String) {
+    private suspend fun pushPendingLeadsMasterLocked(tenant: SupabaseTenant, nowIso: String) {
         val pending = leadMasterDao.getPendingLeadsMaster()
         for (lead in pending) {
+            if (lead.tenantId != tenant.tenantId) continue
             if (lead.isLocalOnly || lead.id <= 0) {
-                val res = supabaseService.createLeadMaster(lead.toRemoteInsert(nowIso))
+                val res = supabaseService.createLeadMaster(tenant, lead.toRemoteInsert(nowIso))
                 if (res.isSuccess) {
                     val created = LeadMasterEntity.fromRemote(res.getOrThrow(), syncStatus = "SYNCED")
                     replaceLeadAndRemapChildrenAtomically(lead.id, created)
@@ -1054,7 +1170,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     lead.leadSource?.let { put(Fields.LEAD_SOURCE, JsonPrimitive(it)) }
                     put(Fields.UPDATED_AT, JsonPrimitive(lead.updatedAt ?: nowIso))
                 }
-                val res = supabaseService.updateLeadMasterFields(lead.id, patch)
+                val res = supabaseService.updateLeadMasterFields(tenant, lead.id, patch)
                 if (res.isSuccess) {
                     leadMasterDao.markSynced(lead.id)
                 }
@@ -1062,11 +1178,12 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun pushPendingTasksLocked() {
+    private suspend fun pushPendingTasksLocked(tenant: SupabaseTenant) {
         for (task in leadTaskDao.getPendingSyncTasks()) {
-            if (task.leadId <= 0) continue
+            val parent = if (task.leadId > 0) leadMasterDao.getLeadMasterById(task.leadId) else null
+            if (parent == null || parent.tenantId != tenant.tenantId) continue
             if (task.isLocalOnly || task.id <= 0) {
-                val res = supabaseService.createLeadTask(task.toRemoteInsert())
+                val res = supabaseService.createLeadTask(tenant, task.toRemoteInsert(tenant.tenantId))
                 if (res.isSuccess) {
                     val created = LeadTaskEntity.fromRemote(res.getOrThrow())
                     database.withTransaction {
@@ -1076,6 +1193,7 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 }
             } else {
                 val res = supabaseService.updateLeadTask(
+                    tenant = tenant,
                     taskId = task.id,
                     status = task.status,
                     outcome = task.outcome,
@@ -1087,11 +1205,12 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun pushPendingNotesLocked() {
+    private suspend fun pushPendingNotesLocked(tenant: SupabaseTenant) {
         for (note in leadNoteDao.getPendingSyncNotes()) {
-            if (note.leadId <= 0) continue
+            val parent = if (note.leadId > 0) leadMasterDao.getLeadMasterById(note.leadId) else null
+            if (parent == null || parent.tenantId != tenant.tenantId) continue
             if (note.isLocalOnly || note.id <= 0) {
-                val res = supabaseService.createLeadNote(note.toRemoteInsert())
+                val res = supabaseService.createLeadNote(tenant, note.toRemoteInsert(tenant.tenantId))
                 if (res.isSuccess) {
                     val created = LeadNoteEntity.fromRemote(res.getOrThrow())
                     database.withTransaction {
@@ -1105,11 +1224,12 @@ class LeadMasterRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun pushPendingConsultationsLocked() {
+    private suspend fun pushPendingConsultationsLocked(tenant: SupabaseTenant) {
         for (item in leadConsultationDao.getPendingSyncConsultations()) {
-            if (item.leadId <= 0) continue
+            val parent = if (item.leadId > 0) leadMasterDao.getLeadMasterById(item.leadId) else null
+            if (parent == null || parent.tenantId != tenant.tenantId) continue
             if (item.isLocalOnly || item.id <= 0) {
-                val res = supabaseService.createLeadConsultation(item.toRemoteInsert())
+                val res = supabaseService.createLeadConsultation(tenant, item.toRemoteInsert(tenant.tenantId))
                 if (res.isSuccess) {
                     val created = LeadConsultationEntity.fromRemote(res.getOrThrow())
                     database.withTransaction {
@@ -1118,19 +1238,20 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     }
                 }
             } else {
-                val res = supabaseService.updateLeadConsultationOutcome(item.id, item.status, item.outcome)
+                val res = supabaseService.updateLeadConsultationOutcome(tenant, item.id, item.status, item.outcome)
                 if (res.isSuccess) leadConsultationDao.markSynced(item.id)
             }
         }
     }
 
-    private suspend fun pushPendingRequirementsLocked() {
+    private suspend fun pushPendingRequirementsLocked(tenant: SupabaseTenant) {
         for (req in leadRequirementDao.getPendingSyncRequirements()) {
-            if (req.leadId <= 0) continue
+            val parent = if (req.leadId > 0) leadMasterDao.getLeadMasterById(req.leadId) else null
+            if (parent == null || parent.tenantId != tenant.tenantId) continue
             val res = if (!req.isLocalOnly && req.id > 0) {
-                supabaseService.updateLeadRequirement(req.id, req.toRemoteInsert())
+                supabaseService.updateLeadRequirement(tenant, req.id, req.toRemoteInsert(tenant.tenantId))
             } else {
-                supabaseService.createLeadRequirement(req.toRemoteInsert())
+                supabaseService.createLeadRequirement(tenant, req.toRemoteInsert(tenant.tenantId))
             }
             if (res.isSuccess) {
                 val saved = LeadRequirementEntity.fromRemote(res.getOrThrow())

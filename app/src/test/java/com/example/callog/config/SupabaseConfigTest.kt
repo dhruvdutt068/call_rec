@@ -32,7 +32,6 @@ class SupabaseConfigTest {
         assertEquals("phone_numbers", SupabaseDefaults.TABLE_PHONE_NUMBERS)
         assertEquals("contact_aliases", SupabaseDefaults.TABLE_CONTACT_ALIASES)
         assertEquals("devices", SupabaseDefaults.TABLE_DEVICES)
-        assertEquals("leads", SupabaseDefaults.TABLE_LEADS)
         assertEquals("sales_calls", SupabaseDefaults.TABLE_SALES_CALLS)
         assertEquals("leads_master", SupabaseDefaults.TABLE_LEADS_MASTER)
         assertEquals("lead_stages", SupabaseDefaults.TABLE_LEAD_STAGES)

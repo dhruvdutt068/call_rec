@@ -25,7 +25,6 @@ import com.example.callog.domain.model.LeadSource
 import com.example.callog.domain.model.LeadStatus
 import com.example.callog.domain.model.Person
 import com.example.callog.domain.repository.CallRepository
-import com.example.callog.domain.repository.LeadRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.sim.SimInfo
 import com.example.callog.sim.SimRepository
@@ -40,7 +39,6 @@ import javax.inject.Singleton
 class CallSessionManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val personRepository: PersonRepository,
-    private val leadRepository: LeadRepository,
     private val callRepository: CallRepository,
     private val simRepository: SimRepository,
     private val ringtoneController: RingtoneController,
@@ -72,6 +70,20 @@ class CallSessionManager @Inject constructor(
 
     fun setActiveLiveNotes(notes: String) {
         activeLiveNotes = notes
+    }
+
+    private suspend fun resolveLeadFromMaster(normalizedNumber: String, personId: String?): Lead? {
+        if (normalizedNumber.isBlank()) return null
+        val entity = leadMasterDao?.getLeadMasterByNormalizedMobile(normalizedNumber) ?: return null
+        val status = contactRingtoneSyncManager?.resolveLeadStatus(entity.fkLeadStatus, entity.fkLeadStage)
+            ?: LeadStatus.UNKNOWN
+        return Lead(
+            id = "LM_${entity.id}",
+            personId = personId.orEmpty(),
+            status = status,
+            priority = LeadPriority.MEDIUM,
+            source = LeadSource.fromString(entity.leadSource)
+        )
     }
 
     private var telecomController: TelecomCallController? = null
@@ -273,7 +285,7 @@ class CallSessionManager @Inject constructor(
                     val p = if (normalizedNumber.isNotBlank()) {
                         personRepository.findPersonByNormalizedPhone(normalizedNumber)
                     } else null
-                    val l = p?.let { leadRepository.getLeadForPerson(it.id) }
+                    val l = resolveLeadFromMaster(normalizedNumber, p?.id)
                     Pair(p, l)
                 }
                 if (lookupResult != null) {
@@ -290,7 +302,7 @@ class CallSessionManager @Inject constructor(
                 person = if (normalizedNumber.isNotBlank()) {
                     personRepository.findPersonByNormalizedPhone(normalizedNumber)
                 } else null
-                lead = person?.let { leadRepository.getLeadForPerson(it.id) }
+                lead = resolveLeadFromMaster(normalizedNumber, person?.id)
             }
 
             // Verify call is still active/ringing before continuing
@@ -558,7 +570,10 @@ class CallSessionManager @Inject constructor(
                     if (session?.personId != null) {
                         scope.launch {
                             val person = personRepository.getPersonById(session.personId)
-                            val lead = person?.let { leadRepository.getLeadForPerson(it.id) }
+                            val lead = resolveLeadFromMaster(
+                                session.normalizedPhoneNumber.ifBlank { PhoneNumberNormalizer.normalize(session.phoneNumber) },
+                                person?.id
+                            )
                             if (_sessionsMap.value[callId]?.state == CallState.RINGING) {
                                 ringtoneController.startRingtone(
                                     callId,

@@ -16,4 +16,7 @@ interface TracebackDao {
 
     @Query("SELECT * FROM tracebacks WHERE callLogId = :callLogId LIMIT 1")
     suspend fun getTracebackByCallId(callLogId: Long): TracebackEntity?
+
+    @Query("DELETE FROM tracebacks")
+    suspend fun clearAll()
 }

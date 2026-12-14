@@ -22,10 +22,12 @@ import java.util.Locale
 @Entity(
     tableName = "sales_calls",
     indices = [
-        Index(value = ["callId"], unique = true),
+        Index(value = ["salespersonPhone", "callId"], unique = true),
+        Index(value = ["callId"]),
         Index(value = ["salespersonPhone"]),
         Index(value = ["buyerPhone"]),
-        Index(value = ["personId"])
+        Index(value = ["personId"]),
+        Index(value = ["tenantId"])
     ]
 )
 data class SalesCallEntity(
@@ -53,6 +55,10 @@ data class SalesCallEntity(
     }.format(Date()),
 
     // ── Sync tracking ───────────────────────────────────────────────────────
-    val syncStatus: String = "PENDING", // PENDING | SYNCED | FAILED
-    val syncError: String? = null
+    val syncStatus: String = "PENDING", // PENDING | SYNCED | FAILED | SIMULATED
+    val syncError: String? = null,
+
+    // ── Multitenancy & origin tracking ──────────────────────────────────────
+    val tenantId: String? = null,
+    val isRemoteOnly: Boolean = false
 )

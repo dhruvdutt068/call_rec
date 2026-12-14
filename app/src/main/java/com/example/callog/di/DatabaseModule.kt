@@ -1029,6 +1029,99 @@ object DatabaseModule {
         }
     }
 
+    internal val MIGRATION_29_30 = object : Migration(29, 30) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // A legacy draft has no reliable company. Never assign it to the next user.
+            db.execSQL("ALTER TABLE leads_master ADD COLUMN tenantId TEXT")
+            db.execSQL("CREATE TABLE crm_session (userId TEXT NOT NULL, tenantId TEXT NOT NULL, enabled INTEGER NOT NULL, slot INTEGER NOT NULL PRIMARY KEY)")
+            db.execSQL("DELETE FROM sync_cursors WHERE entityType = 'LEADS_MASTER'")
+        }
+    }
+
+    internal val MIGRATION_30_31 = object : Migration(30, 31) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Rebuild sales_calls with tenantId, isRemoteOnly, and composite UNIQUE(salespersonPhone, callId)
+            // Legacy rows keep tenantId = NULL so they remain hidden and are never attributed to the wrong company.
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `sales_calls_v31` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `salespersonPhone` TEXT NOT NULL,
+                    `salespersonName` TEXT NOT NULL,
+                    `buyerPhone` TEXT NOT NULL,
+                    `buyerName` TEXT,
+                    `callType` TEXT NOT NULL,
+                    `callId` INTEGER NOT NULL,
+                    `duration` INTEGER NOT NULL,
+                    `personId` TEXT,
+                    `createdAt` TEXT NOT NULL,
+                    `syncStatus` TEXT NOT NULL,
+                    `syncError` TEXT,
+                    `tenantId` TEXT,
+                    `isRemoteOnly` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO `sales_calls_v31` (
+                    id, salespersonPhone, salespersonName, buyerPhone, buyerName,
+                    callType, callId, duration, personId, createdAt, syncStatus, syncError,
+                    tenantId, isRemoteOnly
+                )
+                SELECT
+                    id, salespersonPhone, salespersonName, buyerPhone, buyerName,
+                    callType, callId, duration, personId, createdAt, syncStatus, syncError,
+                    NULL, 0
+                FROM `sales_calls`
+                """.trimIndent()
+            )
+            db.execSQL("DROP TABLE `sales_calls`")
+            db.execSQL("ALTER TABLE `sales_calls_v31` RENAME TO `sales_calls`")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sales_calls_salespersonPhone_callId` ON `sales_calls` (`salespersonPhone`, `callId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sales_calls_callId` ON `sales_calls` (`callId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sales_calls_salespersonPhone` ON `sales_calls` (`salespersonPhone`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sales_calls_buyerPhone` ON `sales_calls` (`buyerPhone`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sales_calls_personId` ON `sales_calls` (`personId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sales_calls_tenantId` ON `sales_calls` (`tenantId`)")
+        }
+    }
+
+    internal val MIGRATION_31_32 = object : Migration(31, 32) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE IF EXISTS `leads`")
+        }
+    }
+
+    internal val MIGRATION_32_33 = object : Migration(32, 33) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `people` ADD COLUMN `tenantId` TEXT DEFAULT NULL")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_people_tenantId` ON `people` (`tenantId`)")
+
+            db.execSQL("ALTER TABLE `phone_numbers` ADD COLUMN `tenantId` TEXT DEFAULT NULL")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_phone_numbers_tenantId` ON `phone_numbers` (`tenantId`)")
+
+            db.execSQL("ALTER TABLE `contact_aliases` ADD COLUMN `tenantId` TEXT DEFAULT NULL")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_contact_aliases_tenantId` ON `contact_aliases` (`tenantId`)")
+
+            db.execSQL("ALTER TABLE `devices` ADD COLUMN `tenantId` TEXT DEFAULT NULL")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_devices_tenantId` ON `devices` (`tenantId`)")
+
+            // Stamp any pending local contact rows with the currently bound active tenant;
+            // purge un-stamped synced contact cache so the next delta sync repopulates cleanly.
+            val activeTenantExpr = "(SELECT tenantId FROM `crm_session` WHERE slot = 1 AND enabled = 1)"
+            db.execSQL("UPDATE `people` SET tenantId = $activeTenantExpr WHERE syncStatus != 'SYNCED' AND tenantId IS NULL")
+            db.execSQL("UPDATE `phone_numbers` SET tenantId = $activeTenantExpr WHERE syncStatus != 'SYNCED' AND tenantId IS NULL")
+            db.execSQL("UPDATE `contact_aliases` SET tenantId = $activeTenantExpr WHERE syncStatus != 'SYNCED' AND tenantId IS NULL")
+            db.execSQL("UPDATE `devices` SET tenantId = $activeTenantExpr WHERE tenantId IS NULL")
+
+            db.execSQL("DELETE FROM `contact_aliases` WHERE syncStatus = 'SYNCED' AND tenantId IS NULL")
+            db.execSQL("DELETE FROM `phone_numbers` WHERE syncStatus = 'SYNCED' AND tenantId IS NULL")
+            db.execSQL("DELETE FROM `people` WHERE syncStatus = 'SYNCED' AND tenantId IS NULL")
+            db.execSQL("DELETE FROM `sync_cursors` WHERE entityType = 'GLOBAL_CONTACTS'")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(
@@ -1055,7 +1148,11 @@ object DatabaseModule {
             MIGRATION_25_26,
             MIGRATION_26_27,
             MIGRATION_27_28,
-            MIGRATION_28_29
+            MIGRATION_28_29,
+            MIGRATION_29_30,
+            MIGRATION_30_31,
+            MIGRATION_31_32,
+            MIGRATION_32_33
         )
          .fallbackToDestructiveMigration()
          .build()
@@ -1082,6 +1179,11 @@ object DatabaseModule {
     }
 
     @Provides
+    fun provideCrmSessionDao(db: CallVaultDatabase): com.example.callog.data.local.dao.CrmSessionDao {
+        return db.crmSessionDao()
+    }
+
+    @Provides
     fun provideSyncLogDao(db: CallVaultDatabase): SyncLogDao {
         return db.syncLogDao()
     }
@@ -1099,11 +1201,6 @@ object DatabaseModule {
     @Provides
     fun providePersonDao(db: CallVaultDatabase): com.example.callog.data.local.dao.PersonDao {
         return db.personDao()
-    }
-
-    @Provides
-    fun provideLeadDao(db: CallVaultDatabase): com.example.callog.data.local.dao.LeadDao {
-        return db.leadDao()
     }
 
     @Provides

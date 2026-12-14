@@ -33,5 +33,6 @@ data class SupabaseLeadMaster(
     @SerialName(Fields.FK_LEAD_COMMUNICATION_ID) val fkLeadCommunicationId: Long? = null,
     @SerialName(Fields.AD_ID) val adId: String? = null,
     @SerialName(Fields.CREATED_AT) val createdAt: String? = null,
-    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null
+    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )

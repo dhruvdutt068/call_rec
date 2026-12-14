@@ -70,6 +70,26 @@ class FirestoreService @Inject constructor(
         prefs.edit().putString(SupabaseDefaults.PREF_KEY_CUSTOM_RECORDING_PATH, path).apply()
     }
 
+    fun getLastSignedInUserId(): String {
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        return prefs.getString(SupabaseDefaults.PREF_KEY_LAST_SIGNED_IN_USER_ID, "") ?: ""
+    }
+
+    fun saveLastSignedInUserId(userId: String) {
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        prefs.edit().putString(SupabaseDefaults.PREF_KEY_LAST_SIGNED_IN_USER_ID, userId).apply()
+    }
+
+    fun getSalesCallsCutoffMillis(): Long {
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        return prefs.getLong(SupabaseDefaults.PREF_KEY_SALES_CALLS_CUTOFF_MS, 0L)
+    }
+
+    fun saveSalesCallsCutoffMillis(cutoffMillis: Long) {
+        val prefs = context.getSharedPreferences(SupabaseDefaults.PREFS_FIREBASE, Context.MODE_PRIVATE)
+        prefs.edit().putLong(SupabaseDefaults.PREF_KEY_SALES_CALLS_CUTOFF_MS, cutoffMillis).apply()
+    }
+
     private fun getNormalizedDevicePhoneNumber(): String {
         val raw = getDevicePhoneNumber()
         if (raw.isEmpty()) return "unknown_device"

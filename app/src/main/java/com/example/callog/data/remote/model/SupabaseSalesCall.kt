@@ -14,5 +14,6 @@ data class SupabaseSalesCall(
     @SerialName(Fields.CALL_ID) val callId: Long,
     @SerialName(Fields.DURATION) val duration: Int,
     @SerialName(Fields.CREATED_AT) val createdAt: String,
-    @SerialName(Fields.PERSON_ID) val personId: String? = null
+    @SerialName(Fields.PERSON_ID) val personId: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )

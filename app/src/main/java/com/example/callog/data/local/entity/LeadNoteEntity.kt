@@ -23,12 +23,13 @@ data class LeadNoteEntity(
     val syncStatus: String = "SYNCED",
     val isLocalOnly: Boolean = false
 ) {
-    fun toRemoteInsert(): com.example.callog.data.remote.model.SupabaseLeadNoteInsert =
+    fun toRemoteInsert(tenantId: String? = null): com.example.callog.data.remote.model.SupabaseLeadNoteInsert =
         com.example.callog.data.remote.model.SupabaseLeadNoteInsert(
             leadId = leadId,
             noteText = noteText,
             authorName = authorName,
-            authorRole = authorRole
+            authorRole = authorRole,
+            tenantId = tenantId
         )
 
     fun toRemote(includeId: Boolean = !isLocalOnly): SupabaseLeadNote = SupabaseLeadNote(

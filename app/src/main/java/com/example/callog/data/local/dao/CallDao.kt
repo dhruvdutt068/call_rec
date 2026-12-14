@@ -70,4 +70,7 @@ interface CallDao {
 
     @Query("UPDATE calls_research SET personId = :newPersonId WHERE personId = :oldPersonId")
     suspend fun reassignCallsPersonId(oldPersonId: String, newPersonId: String)
+
+    @Query("UPDATE calls_research SET personId = NULL")
+    suspend fun clearAllPersonIds()
 }

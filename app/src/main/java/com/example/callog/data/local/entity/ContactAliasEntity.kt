@@ -26,7 +26,8 @@ import androidx.room.PrimaryKey
         Index(value = ["personId"]),
         Index(value = ["deviceId"]),
         Index(value = ["aliasName"]),
-        Index(value = ["normalizedNumber"])
+        Index(value = ["normalizedNumber"]),
+        Index(value = ["tenantId"])
     ]
 )
 data class ContactAliasEntity(
@@ -40,5 +41,6 @@ data class ContactAliasEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val syncStatus: String = "PENDING",
     val updatedAt: Long = System.currentTimeMillis(),
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    val tenantId: String? = null
 )

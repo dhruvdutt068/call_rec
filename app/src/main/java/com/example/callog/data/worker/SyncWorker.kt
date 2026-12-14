@@ -2,10 +2,13 @@ package com.example.callog.data.worker
 
 import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.example.callog.data.local.database.CallVaultDatabase
 import com.example.callog.data.local.entity.CallEntity
+import com.example.callog.data.local.entity.CrmSessionEntity
 import com.example.callog.data.local.entity.SalesCallEntity
 import com.example.callog.core.utils.ConnectivityService
 import com.example.callog.data.local.dao.SalesCallDao
@@ -48,7 +51,6 @@ class SyncWorker(
         fun personRepository(): com.example.callog.domain.repository.PersonRepository
         fun syncContactsDeltaUseCase(): com.example.callog.domain.usecase.SyncContactsDeltaUseCase
         fun personDao(): com.example.callog.data.local.dao.PersonDao
-        fun leadDao(): com.example.callog.data.local.dao.LeadDao
         fun leadMasterDao(): com.example.callog.data.local.dao.LeadMasterDao
         fun leadStageDao(): com.example.callog.data.local.dao.LeadStageDao
         fun leadStatusDao(): com.example.callog.data.local.dao.LeadStatusDao
@@ -56,6 +58,8 @@ class SyncWorker(
         fun recordingLogDao(): com.example.callog.data.local.dao.RecordingLogDao
         fun authRepository(): com.example.callog.domain.repository.AuthRepository
         fun leadMasterRepository(): com.example.callog.domain.repository.LeadMasterRepository
+        fun crmSessionDao(): com.example.callog.data.local.dao.CrmSessionDao
+        fun database(): CallVaultDatabase
     }
 
     override suspend fun doWork(): Result {
@@ -79,7 +83,6 @@ class SyncWorker(
         val personRepository = entryPoint.personRepository()
         val syncContactsDeltaUseCase = entryPoint.syncContactsDeltaUseCase()
         val personDao = entryPoint.personDao()
-        val leadDao = entryPoint.leadDao()
         val leadMasterDao = entryPoint.leadMasterDao()
         val leadStageDao = entryPoint.leadStageDao()
         val leadStatusDao = entryPoint.leadStatusDao()
@@ -87,6 +90,15 @@ class SyncWorker(
         val recordingLogDao = entryPoint.recordingLogDao()
         val authRepository = entryPoint.authRepository()
         val leadMasterRepository = entryPoint.leadMasterRepository()
+        val crmSessionDao = entryPoint.crmSessionDao()
+        val database = entryPoint.database()
+
+        suspend fun isTenantStillActive(tenant: com.example.callog.data.remote.SupabaseTenant): Boolean {
+            val currentUid = supabaseService.getAuth().currentSessionOrNull()?.user?.id
+            val session = crmSessionDao.current()
+            return currentUid == tenant.userId &&
+                session == CrmSessionEntity(tenant.userId, tenant.tenantId, enabled = true)
+        }
 
         var shouldRetry = false
 
@@ -131,9 +143,31 @@ class SyncWorker(
                 )
             }
 
-            // Step 2a: Resolve local Contacts to canonical Person and sync to Supabase FIRST
-            // This ensures People, PhoneNumbers, Devices, Aliases exist and call.personId can be resolved properly
-            if (isSupabaseAuthenticated) try {
+            // Step 2a: Verify active company assignment via CRM sync FIRST so crm_session is validated/locked
+            // before any contact or sales_calls reads/writes occur.
+            var verifiedTenant: com.example.callog.data.remote.SupabaseTenant? = null
+            if (isSupabaseAuthenticated && connectivityService.isConnected()) {
+                try {
+                    val crmResult = leadMasterRepository.syncAllCrmData(forceFull = false)
+                    val session = crmSessionDao.current()
+                    val signedInUserId = (authRepository.authState.value as? com.example.callog.domain.model.AuthSessionState.Authenticated)?.userId
+                        ?: supabaseService.getAuth().currentSessionOrNull()?.user?.id
+                    if (crmResult.isSuccess && session != null && session.enabled && !signedInUserId.isNullOrBlank() && session.userId == signedInUserId) {
+                        verifiedTenant = com.example.callog.data.remote.SupabaseTenant(session.userId, session.tenantId)
+                    } else {
+                        DeveloperLogger.warning(
+                            "TENANT_SYNC_PAUSED",
+                            "Skipping contact & sales_calls Supabase sync: company assignment unavailable or paused.",
+                            network = network
+                        )
+                    }
+                } catch (e: Exception) {
+                    DeveloperLogger.warning("SUPABASE_DATA_PULL_WARNING", "Warning during CRM master sync: ${e.message}", network = network)
+                }
+            }
+
+            // Step 2b: Resolve local Contacts to canonical Person and sync to Supabase (only with verified tenant)
+            if (verifiedTenant != null) try {
                 DeveloperLogger.info("IDENTITY_SYNC_STARTED", "Resolving contacts to Person canonical identity and syncing to Supabase", network = network)
                 setProgress(workDataOf("progress" to "Resolving contact identities with Supabase...", "stage" to "RESOLVING_IDENTITIES"))
 
@@ -157,16 +191,25 @@ class SyncWorker(
                 // 2. Scan and resolve local device contacts against refreshed Room cache and Supabase RPC
                 personRepository.syncContactsFromDevice()
 
-                // 3. Sync all Devices to guarantee contact_aliases foreign key
-                val devices = personDao.getAllDevices().distinctBy { it.id }
+                // 3. Sync all Devices for verified tenant to guarantee contact_aliases foreign key
+                if (!isTenantStillActive(verifiedTenant)) {
+                    DeveloperLogger.warning("TENANT_CHANGED_MID_SYNC", "Aborting contact sync: active company changed mid-worker.", network = network)
+                    return Result.success()
+                }
+                val devices = personDao.getAllDevices()
+                    .filter { it.tenantId == verifiedTenant.tenantId }
+                    .distinctBy { it.id }
                 if (devices.isNotEmpty()) {
-                    supabaseService.syncDevices(devices)
+                    supabaseService.syncDevices(devices, explicitTenant = verifiedTenant)
                 }
 
-                // 4. Collect all pending records
+                // 4. Collect all pending records strictly for the verified tenant
                 val pendingPhoneNumbers = personDao.getPendingPhoneNumbers()
+                    .filter { it.tenantId == verifiedTenant.tenantId }
                 val pendingAliases = personDao.getPendingAliases()
+                    .filter { it.tenantId == verifiedTenant.tenantId }
                 val pendingPeople = personDao.getPendingPeople()
+                    .filter { it.tenantId == verifiedTenant.tenantId }
 
                 // Guarantee that only valid People referenced by active pending phone numbers or aliases are upserted
                 val allReferencedPersonIds = (pendingPeople.map { it.id } +
@@ -175,12 +218,12 @@ class SyncWorker(
 
                 val peopleToUpsert = allReferencedPersonIds.mapNotNull { personDao.getPersonById(it) }
                     .filter { p ->
-                        // Root-level fix: never push an orphaned person record without phone numbers or aliases
-                        personDao.getPhoneNumbersForPerson(p.id).isNotEmpty() || personDao.getAliasesForPerson(p.id).isNotEmpty()
+                        p.tenantId == verifiedTenant.tenantId &&
+                            (personDao.getPhoneNumbersForPerson(p.id).isNotEmpty() || personDao.getAliasesForPerson(p.id).isNotEmpty())
                     }
                     .distinctBy { it.id }
-                if (peopleToUpsert.isNotEmpty()) {
-                    val res = supabaseService.syncPeople(peopleToUpsert)
+                if (peopleToUpsert.isNotEmpty() && isTenantStillActive(verifiedTenant)) {
+                    val res = supabaseService.syncPeople(peopleToUpsert, explicitTenant = verifiedTenant)
                     if (res.isSuccess) {
                         personDao.updatePeopleSyncStatus(peopleToUpsert.map { it.id }, "SYNCED")
                         DeveloperLogger.success("IDENTITY_PEOPLE_SYNCED", "Synced ${peopleToUpsert.size} people to Supabase.", network = network)
@@ -191,13 +234,13 @@ class SyncWorker(
                 }
 
                 // 3. Sync phone numbers (deduplicated by normalized_number and ensuring valid personId)
-                if (pendingPhoneNumbers.isNotEmpty()) {
+                if (pendingPhoneNumbers.isNotEmpty() && isTenantStillActive(verifiedTenant)) {
                     val validPhoneNumbers = pendingPhoneNumbers
                         .filter { pn -> personDao.getPersonById(pn.personId) != null }
                         .distinctBy { it.normalizedNumber }
 
                     if (validPhoneNumbers.isNotEmpty()) {
-                        val res = supabaseService.syncPhoneNumbers(validPhoneNumbers)
+                        val res = supabaseService.syncPhoneNumbers(validPhoneNumbers, explicitTenant = verifiedTenant)
                         if (res.isSuccess) {
                             personDao.updatePhoneNumbersSyncStatus(validPhoneNumbers.map { it.id }, "SYNCED")
                             DeveloperLogger.success("IDENTITY_PHONES_SYNCED", "Synced ${validPhoneNumbers.size} phone numbers to Supabase.", network = network)
@@ -209,13 +252,13 @@ class SyncWorker(
                 }
 
                 // 4. Sync contact aliases (deduplicated by device_id + normalized_number and ensuring valid personId)
-                if (pendingAliases.isNotEmpty()) {
+                if (pendingAliases.isNotEmpty() && isTenantStillActive(verifiedTenant)) {
                     val validAliases = pendingAliases
                         .filter { ca -> personDao.getPersonById(ca.personId) != null }
                         .distinctBy { "${it.deviceId}_${it.normalizedNumber}" }
 
                     if (validAliases.isNotEmpty()) {
-                        val res = supabaseService.syncContactAliases(validAliases)
+                        val res = supabaseService.syncContactAliases(validAliases, explicitTenant = verifiedTenant)
                         if (res.isSuccess) {
                             personDao.updateAliasesSyncStatus(validAliases.map { it.id }, "SYNCED")
                             DeveloperLogger.success("IDENTITY_ALIASES_SYNCED", "Synced ${validAliases.size} aliases to Supabase.", network = network)
@@ -235,63 +278,81 @@ class SyncWorker(
                 DeveloperLogger.error("IDENTITY_SYNC_FAILED", "Exception during Person identity sync: ${e.message}", exception = e, network = network)
             }
 
-            // Step 2b: Populate / update sales_calls table from refreshed call log & resolved identities
-            val salespersonPhoneRaw = firestoreService.getDevicePhoneNumber().ifBlank {
-                personDao.getAllDevices().firstOrNull()?.devicePhone.orEmpty().ifBlank { "device_owner" }
+            // Step 2c: Populate / update sales_calls table strictly for the verified active company
+            val localSalespersonPhoneRaw = firestoreService.getDevicePhoneNumber().trim()
+            val localSalespersonPhone = if (localSalespersonPhoneRaw.isNotBlank()) {
+                FirestoreRepositoryImpl.normalizePhoneNumber(localSalespersonPhoneRaw)
+            } else {
+                ""
             }
-            val salespersonPhone = FirestoreRepositoryImpl.normalizePhoneNumber(salespersonPhoneRaw)
-            val salespersonName  = firestoreService.getDeviceOwnerName().ifBlank { "Sales Rep" }
-            val allCalls = callRepository.getAllCallsSnapshot().take(100)
-            DeveloperLogger.info("SALES_CALL_CREATION_STARTED", "Generating/updating SalesCallEntity cache for last ${allCalls.size} calls.", network = network)
-            var createdCount = 0
-            var updatedCount = 0
-            for (call in allCalls) {
-                val normBuyer = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(call.number)
-                val resolvedPersonId = call.personId ?: (if (normBuyer.isNotBlank()) personDao.findPhoneNumberByNormalized(normBuyer)?.personId else null)
-                val existing = salesCallDao.getSalesCallByCallId(call.id)
-                if (existing == null) {
-                    salesCallDao.insertSalesCall(
-                        SalesCallEntity(
-                            salespersonPhone = salespersonPhone,
-                            salespersonName  = salespersonName,
-                            buyerPhone       = call.number,
-                            buyerName        = call.name,
-                            callType         = call.callType,
-                            callId           = call.id,
-                            duration         = call.duration,
-                            personId         = resolvedPersonId,
-                            createdAt        = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                                timeZone = java.util.TimeZone.getTimeZone("UTC")
-                            }.format(java.util.Date(call.timestamp)),
-                            syncStatus       = "PENDING"
-                        )
-                    )
-                    createdCount++
-                } else if (existing.duration != call.duration || existing.buyerName != call.name || existing.personId != resolvedPersonId || existing.callType != call.callType) {
-                    salesCallDao.insertSalesCall(
-                        existing.copy(
-                            duration = call.duration,
-                            buyerName = call.name,
-                            personId = resolvedPersonId ?: existing.personId,
-                            callType = call.callType,
-                            syncStatus = "PENDING"
-                        )
-                    )
-                    updatedCount++
+            if (verifiedTenant != null && localSalespersonPhone.isNotBlank() && isTenantStillActive(verifiedTenant)) {
+                val salespersonName = firestoreService.getDeviceOwnerName().ifBlank { "Sales Rep" }
+                val cutoffMillis = firestoreService.getSalesCallsCutoffMillis()
+                val allCalls = callRepository.getAllCallsSnapshot().take(100)
+                DeveloperLogger.info("SALES_CALL_CREATION_STARTED", "Generating/updating SalesCallEntity cache for last ${allCalls.size} calls.", network = network)
+                var createdCount = 0
+                var updatedCount = 0
+                database.withTransaction {
+                    if (!isTenantStillActive(verifiedTenant)) return@withTransaction
+                    for (call in allCalls) {
+                        if (cutoffMillis > 0L && call.timestamp < cutoffMillis) continue
+                        val normBuyer = com.example.callog.core.utils.PhoneNumberNormalizer.normalize(call.number)
+                        val resolvedPersonId = (if (normBuyer.isNotBlank()) personDao.findPhoneNumberByNormalized(normBuyer)?.personId else null)
+                            ?: call.personId?.takeIf { personDao.getPersonById(it) != null }
+                        val existing = salesCallDao.getSalesCallBySalespersonAndCallId(localSalespersonPhone, call.id)
+                        if (existing == null) {
+                            salesCallDao.insertSalesCall(
+                                SalesCallEntity(
+                                    salespersonPhone = localSalespersonPhone,
+                                    salespersonName  = salespersonName,
+                                    buyerPhone       = call.number,
+                                    buyerName        = call.name,
+                                    callType         = call.callType,
+                                    callId           = call.id,
+                                    duration         = call.duration,
+                                    personId         = resolvedPersonId,
+                                    createdAt        = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    }.format(java.util.Date(call.timestamp)),
+                                    syncStatus       = "PENDING",
+                                    tenantId         = verifiedTenant.tenantId,
+                                    isRemoteOnly     = false
+                                )
+                            )
+                            createdCount++
+                        } else if (!existing.isRemoteOnly && existing.syncStatus != "SIMULATED" &&
+                            (existing.duration != call.duration || existing.buyerName != call.name || existing.personId != resolvedPersonId || existing.callType != call.callType)
+                        ) {
+                            salesCallDao.insertSalesCall(
+                                existing.copy(
+                                    salespersonPhone = localSalespersonPhone,
+                                    duration = call.duration,
+                                    buyerName = call.name,
+                                    personId = resolvedPersonId ?: existing.personId,
+                                    callType = call.callType,
+                                    tenantId = verifiedTenant.tenantId,
+                                    syncStatus = "PENDING"
+                                )
+                            )
+                            updatedCount++
+                        }
+                    }
+                }
+                if (createdCount > 0 || updatedCount > 0) {
+                    DeveloperLogger.success("SALES_CALL_CREATED", "Populated $createdCount new, updated $updatedCount sales call logs locally.", network = network)
                 }
             }
-            if (createdCount > 0 || updatedCount > 0) {
-                DeveloperLogger.success("SALES_CALL_CREATED", "Populated $createdCount new, updated $updatedCount sales call logs locally.", network = network)
-            }
 
-            // Step 2c: Sync pending sales_calls to Supabase
-            if (isSupabaseAuthenticated) try {
-                val pendingSalesCalls = salesCallDao.getPendingSalesCalls().take(100)
+            // Step 2d: Sync pending local sales_calls for the verified company to Supabase
+            if (verifiedTenant != null && isTenantStillActive(verifiedTenant)) try {
+                val pendingSalesCalls = salesCallDao.getPendingSalesCalls()
+                    .filter { it.tenantId == verifiedTenant.tenantId }
+                    .take(100)
                 if (pendingSalesCalls.isNotEmpty()) {
                     DeveloperLogger.info("SUPABASE_UPLOAD_STARTED", "Syncing ${pendingSalesCalls.size} pending sales calls to Supabase.", network = network)
                     setProgress(workDataOf("progress" to "Syncing ${pendingSalesCalls.size} sales calls to Supabase...", "stage" to "SYNCING_SUPABASE"))
                     val startTime = System.currentTimeMillis()
-                    val syncResult = supabaseService.syncSalesCalls(pendingSalesCalls)
+                    val syncResult = supabaseService.syncSalesCalls(verifiedTenant, pendingSalesCalls)
                     val duration = System.currentTimeMillis() - startTime
 
                     if (syncResult.isSuccess) {
@@ -317,60 +378,44 @@ class SyncWorker(
                 DeveloperLogger.error("SUPABASE_UPLOAD_FAILED", "Exception occurred during Supabase sync execution", exception = e, network = network)
             }
 
-            // Step 2d: Sync pending CRM Leads to Supabase
-            if (isSupabaseAuthenticated) try {
-                val pendingLeads = leadDao.getPendingLeads().take(100)
-                if (pendingLeads.isNotEmpty()) {
-                    DeveloperLogger.info("SUPABASE_LEAD_UPLOAD_STARTED", "Syncing ${pendingLeads.size} pending leads to Supabase.", network = network)
-                    setProgress(workDataOf("progress" to "Syncing ${pendingLeads.size} leads to Supabase...", "stage" to "SYNCING_SUPABASE"))
-                    val leadStartTime = System.currentTimeMillis()
-                    val leadSyncResult = supabaseService.syncLeads(pendingLeads)
-                    val leadDuration = System.currentTimeMillis() - leadStartTime
-
-                    if (leadSyncResult.isSuccess) {
-                        for (lead in pendingLeads) {
-                            leadDao.updateSyncStatusIfTimestampMatches(lead.id, "SYNCED", lead.updatedAt)
-                        }
-                        DeveloperLogger.success("SUPABASE_LEAD_UPLOAD_SUCCESS", "Successfully synced ${pendingLeads.size} leads to Supabase table leads.", durationMs = leadDuration, network = network)
-                    } else {
-                        val exception = leadSyncResult.exceptionOrNull()
-                        val errorMsg = exception?.message ?: "Unknown lead sync error"
-                        DeveloperLogger.error("SUPABASE_LEAD_UPLOAD_FAILED", "Supabase lead sync failed: $errorMsg", exception = exception, network = network)
-                    }
-                }
-            } catch (e: Exception) {
-                DeveloperLogger.error("SUPABASE_LEAD_UPLOAD_FAILED", "Exception occurred during Supabase lead sync execution", exception = e, network = network)
-            }
-
-            // Step 2e: Bidirectional CRM sync (leads_master, lookups, tasks, notes, consultations, requirements) + sales_calls pull
-            if (isSupabaseAuthenticated && connectivityService.isConnected()) {
+            // Step 2e: Pull recent sales_calls for the verified company (transactional session verification)
+            if (verifiedTenant != null && connectivityService.isConnected() && isTenantStillActive(verifiedTenant)) {
                 try {
-                    leadMasterRepository.syncAllCrmData(forceFull = false)
-
-                    // Pull recent sales_calls from Supabase
-                    val salesCallsRes = supabaseService.fetchSalesCalls(limit = 200)
+                    val salesCallsRes = supabaseService.fetchSalesCalls(verifiedTenant, limit = 200)
                     if (salesCallsRes.isSuccess) {
                         val remoteSalesCalls = salesCallsRes.getOrDefault(emptyList())
                         if (remoteSalesCalls.isNotEmpty()) {
-                            val entities = remoteSalesCalls.map { sc ->
-                                com.example.callog.data.local.entity.SalesCallEntity(
-                                    salespersonPhone = sc.salespersonPhone,
-                                    salespersonName = sc.salespersonName,
-                                    buyerPhone = sc.buyerPhone,
-                                    buyerName = sc.buyerName,
-                                    callType = sc.callType,
-                                    callId = sc.callId,
-                                    duration = sc.duration,
-                                    personId = sc.personId,
-                                    createdAt = sc.createdAt,
-                                    syncStatus = "SYNCED"
-                                )
+                            database.withTransaction {
+                                if (!isTenantStillActive(verifiedTenant)) return@withTransaction
+                                val pendingKeys = salesCallDao.getPendingSalesCalls()
+                                    .map { "${it.salespersonPhone}_${it.callId}" }
+                                    .toSet()
+                                val entities = remoteSalesCalls
+                                    .filter { sc -> "${sc.salespersonPhone}_${sc.callId}" !in pendingKeys }
+                                    .map { sc ->
+                                        com.example.callog.data.local.entity.SalesCallEntity(
+                                            salespersonPhone = sc.salespersonPhone,
+                                            salespersonName = sc.salespersonName,
+                                            buyerPhone = sc.buyerPhone,
+                                            buyerName = sc.buyerName,
+                                            callType = sc.callType,
+                                            callId = sc.callId,
+                                            duration = sc.duration,
+                                            personId = sc.personId,
+                                            createdAt = sc.createdAt,
+                                            syncStatus = "SYNCED",
+                                            tenantId = verifiedTenant.tenantId,
+                                            isRemoteOnly = localSalespersonPhone.isBlank() || sc.salespersonPhone != localSalespersonPhone
+                                        )
+                                    }
+                                if (entities.isNotEmpty()) {
+                                    salesCallDao.insertSalesCalls(entities)
+                                }
                             }
-                            salesCallDao.insertSalesCalls(entities)
                         }
                     }
                 } catch (e: Exception) {
-                    DeveloperLogger.warning("SUPABASE_DATA_PULL_WARNING", "Warning during Supabase data pull to Room: ${e.message}", network = network)
+                    DeveloperLogger.warning("SUPABASE_DATA_PULL_WARNING", "Warning during sales_calls pull to Room: ${e.message}", network = network)
                 }
             }
 

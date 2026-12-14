@@ -22,5 +22,6 @@ data class SupabaseLeadTask(
     @SerialName(Fields.COMPLETED_BY_NAME) val completedByName: String = "",
     @SerialName(Fields.COMPLETED_BY_ROLE) val completedByRole: String = "",
     @SerialName(Fields.CREATED_AT) val createdAt: String? = null,
-    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null
+    @SerialName(Fields.UPDATED_AT) val updatedAt: String? = null,
+    @SerialName(Fields.TENANT_ID) val tenantId: String? = null
 )

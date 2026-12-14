@@ -19,10 +19,10 @@ import com.example.callog.data.local.entity.*
         PersonEntity::class,
         PhoneNumberEntity::class,
         ContactAliasEntity::class,
-        LeadEntity::class,
         ConversationEntity::class,
         ConversationMessageEntity::class,
         LeadMasterEntity::class,
+        CrmSessionEntity::class,
         LeadStageEntity::class,
         LeadStatusEntity::class,
         LeadTaskEntity::class,
@@ -34,7 +34,7 @@ import com.example.callog.data.local.entity.*
         LeadRequirementEntity::class,
         SyncCursorEntity::class
     ],
-    version = 29,
+    version = 33,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -47,8 +47,8 @@ abstract class CallVaultDatabase : RoomDatabase() {
     abstract fun recordingLogDao(): RecordingLogDao
     abstract fun recordingDao(): RecordingDao
     abstract fun personDao(): PersonDao
-    abstract fun leadDao(): LeadDao
     abstract fun conversationDao(): ConversationDao
+    abstract fun crmSessionDao(): CrmSessionDao
     abstract fun leadMasterDao(): LeadMasterDao
     abstract fun leadStageDao(): LeadStageDao
     abstract fun leadStatusDao(): LeadStatusDao

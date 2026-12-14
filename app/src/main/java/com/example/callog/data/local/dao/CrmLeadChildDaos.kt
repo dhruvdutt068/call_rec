@@ -11,18 +11,21 @@ import com.example.callog.data.local.entity.NextActionEntity
 import com.example.callog.data.local.entity.TeamMemberEntity
 import kotlinx.coroutines.flow.Flow
 
+private const val ACTIVE_CRM_SESSION_LOOKUP =
+    "EXISTS (SELECT 1 FROM crm_session WHERE slot = 1 AND enabled = 1)"
+
 @Dao
 interface TeamMemberDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTeamMembers(members: List<TeamMemberEntity>)
 
-    @Query("SELECT * FROM team_members WHERE isActive = 1 ORDER BY name ASC")
+    @Query("SELECT * FROM team_members WHERE $ACTIVE_CRM_SESSION_LOOKUP AND isActive = 1 ORDER BY name ASC")
     fun getActiveTeamMembersFlow(): Flow<List<TeamMemberEntity>>
 
-    @Query("SELECT * FROM team_members ORDER BY name ASC")
+    @Query("SELECT * FROM team_members WHERE $ACTIVE_CRM_SESSION_LOOKUP ORDER BY name ASC")
     suspend fun getAllTeamMembers(): List<TeamMemberEntity>
 
-    @Query("SELECT * FROM team_members WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM team_members WHERE $ACTIVE_CRM_SESSION_LOOKUP AND id = :id LIMIT 1")
     suspend fun getTeamMemberById(id: String): TeamMemberEntity?
 
     @Query("DELETE FROM team_members")
@@ -34,10 +37,10 @@ interface NextActionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNextActions(actions: List<NextActionEntity>)
 
-    @Query("SELECT * FROM next_actions WHERE isActive = 1 ORDER BY sortOrder ASC, name ASC")
+    @Query("SELECT * FROM next_actions WHERE $ACTIVE_CRM_SESSION_LOOKUP AND isActive = 1 ORDER BY sortOrder ASC, name ASC")
     fun getActiveNextActionsFlow(): Flow<List<NextActionEntity>>
 
-    @Query("SELECT * FROM next_actions ORDER BY sortOrder ASC, name ASC")
+    @Query("SELECT * FROM next_actions WHERE $ACTIVE_CRM_SESSION_LOOKUP ORDER BY sortOrder ASC, name ASC")
     suspend fun getAllNextActions(): List<NextActionEntity>
 
     @Query("DELETE FROM next_actions")
@@ -49,15 +52,18 @@ interface LeadSourceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLeadSources(sources: List<LeadSourceEntity>)
 
-    @Query("SELECT * FROM lead_sources WHERE isActive = 1 ORDER BY sortOrder ASC, name ASC")
+    @Query("SELECT * FROM lead_sources WHERE $ACTIVE_CRM_SESSION_LOOKUP AND isActive = 1 ORDER BY sortOrder ASC, name ASC")
     fun getActiveLeadSourcesFlow(): Flow<List<LeadSourceEntity>>
 
-    @Query("SELECT * FROM lead_sources ORDER BY sortOrder ASC, name ASC")
+    @Query("SELECT * FROM lead_sources WHERE $ACTIVE_CRM_SESSION_LOOKUP ORDER BY sortOrder ASC, name ASC")
     suspend fun getAllLeadSources(): List<LeadSourceEntity>
 
     @Query("DELETE FROM lead_sources")
     suspend fun clearAll()
 }
+
+private const val ACTIVE_TENANT_CHILD_LEADS =
+    "leadId IN (SELECT id FROM leads_master WHERE tenantId = (SELECT tenantId FROM crm_session WHERE slot = 1 AND enabled = 1))"
 
 @Dao
 interface LeadConsultationDao {
@@ -67,19 +73,19 @@ interface LeadConsultationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConsultations(consultations: List<LeadConsultationEntity>)
 
-    @Query("SELECT * FROM lead_consultations ORDER BY scheduledAt DESC")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS ORDER BY scheduledAt DESC")
     fun getAllConsultationsFlow(): Flow<List<LeadConsultationEntity>>
 
-    @Query("SELECT * FROM lead_consultations WHERE leadId = :leadId ORDER BY scheduledAt DESC")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND leadId = :leadId ORDER BY scheduledAt DESC")
     fun getConsultationsForLeadFlow(leadId: Long): Flow<List<LeadConsultationEntity>>
 
-    @Query("SELECT * FROM lead_consultations WHERE leadId = :leadId ORDER BY scheduledAt DESC")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND leadId = :leadId ORDER BY scheduledAt DESC")
     suspend fun getConsultationsForLead(leadId: Long): List<LeadConsultationEntity>
 
-    @Query("SELECT * FROM lead_consultations WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND id = :id LIMIT 1")
     suspend fun getConsultationById(id: Long): LeadConsultationEntity?
 
-    @Query("SELECT * FROM lead_consultations WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND id = :id LIMIT 1")
     fun getConsultationByIdFlow(id: Long): Flow<LeadConsultationEntity?>
 
     @Query("SELECT * FROM lead_consultations WHERE syncStatus != 'SYNCED' ORDER BY updatedAt ASC")
@@ -95,7 +101,7 @@ interface LeadConsultationDao {
             outcome = :outcome,
             updatedAt = :updatedAt,
             syncStatus = :syncStatus
-        WHERE id = :id
+        WHERE id = :id AND $ACTIVE_TENANT_CHILD_LEADS
         """
     )
     suspend fun updateConsultationOutcome(
@@ -124,10 +130,10 @@ interface LeadRequirementDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRequirements(requirements: List<LeadRequirementEntity>)
 
-    @Query("SELECT * FROM lead_requirements WHERE leadId = :leadId ORDER BY updatedAt DESC LIMIT 1")
+    @Query("SELECT * FROM lead_requirements WHERE $ACTIVE_TENANT_CHILD_LEADS AND leadId = :leadId ORDER BY updatedAt DESC LIMIT 1")
     fun getLatestRequirementForLeadFlow(leadId: Long): Flow<LeadRequirementEntity?>
 
-    @Query("SELECT * FROM lead_requirements WHERE leadId = :leadId ORDER BY updatedAt DESC LIMIT 1")
+    @Query("SELECT * FROM lead_requirements WHERE $ACTIVE_TENANT_CHILD_LEADS AND leadId = :leadId ORDER BY updatedAt DESC LIMIT 1")
     suspend fun getLatestRequirementForLead(leadId: Long): LeadRequirementEntity?
 
     @Query("SELECT * FROM lead_requirements WHERE syncStatus != 'SYNCED' ORDER BY updatedAt ASC")

@@ -57,7 +57,8 @@ class CallViewModel @Inject constructor(
     private val callSessionManager: com.example.callog.domain.service.CallSessionManager,
     private val authRepository: com.example.callog.domain.repository.AuthRepository,
     private val leadMasterRepository: com.example.callog.domain.repository.LeadMasterRepository,
-    private val postCallPreferences: com.example.callog.core.config.PostCallPreferences
+    private val postCallPreferences: com.example.callog.core.config.PostCallPreferences,
+    private val crmSessionDao: com.example.callog.data.local.dao.CrmSessionDao
 ) : ViewModel() {
 
     val activeCallSession: StateFlow<com.example.callog.domain.call.CallSessionState?> = callSessionManager.activeCallSession
@@ -378,8 +379,8 @@ class CallViewModel @Inject constructor(
         loadDeviceConfig()
         if (authRepository.isAuthenticated()) {
             syncLogs()
+            populateSalesCalls()
         }
-        populateSalesCalls()
         loadSimConfigurations()
     }
 
@@ -465,13 +466,23 @@ class CallViewModel @Inject constructor(
      */
     fun populateSalesCalls() {
         viewModelScope.launch {
-            val salespersonPhoneRaw = firestoreRepository.getDevicePhoneNumber().ifBlank { "device_owner" }
-            val salespersonName  = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
+            val authUserId = (authRepository.authState.value as? com.example.callog.domain.model.AuthSessionState.Authenticated)
+                ?.userId
+                ?.takeIf { it.isNotBlank() }
+                ?: return@launch
+            val session = crmSessionDao.current()
+                ?.takeIf { it.enabled && it.userId == authUserId }
+                ?: return@launch
 
+            val salespersonPhoneRaw = firestoreRepository.getDevicePhoneNumber().trim()
+            if (salespersonPhoneRaw.isBlank()) return@launch
+            val salespersonName = firestoreRepository.getDeviceOwnerName().ifBlank { "Sales Rep" }
             val salespersonPhone = com.example.callog.data.repository.FirestoreRepositoryImpl.normalizePhoneNumber(salespersonPhoneRaw)
+            val cutoffMillis = firestoreRepository.getSalesCallsCutoffMillis()
             val allCalls = repository.getAllCallsSnapshot()
             for (call in allCalls) {
-                val existing = salesCallDao.getSalesCallByCallId(call.id)
+                if (cutoffMillis > 0L && call.timestamp < cutoffMillis) continue
+                val existing = salesCallDao.getSalesCallBySalespersonAndCallId(salespersonPhone, call.id)
                 if (existing == null) {
                     salesCallDao.insertSalesCall(
                         SalesCallEntity(
@@ -486,16 +497,22 @@ class CallViewModel @Inject constructor(
                             createdAt        = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
                                 timeZone = java.util.TimeZone.getTimeZone("UTC")
                             }.format(java.util.Date(call.timestamp)),
-                            syncStatus       = "PENDING"
+                            syncStatus       = "PENDING",
+                            tenantId         = session.tenantId,
+                            isRemoteOnly     = false
                         )
                     )
-                } else if (existing.duration != call.duration || existing.buyerName != call.name || existing.personId != call.personId || existing.callType != call.callType) {
+                } else if (!existing.isRemoteOnly && existing.syncStatus != "SIMULATED" &&
+                    (existing.duration != call.duration || existing.buyerName != call.name || existing.personId != call.personId || existing.callType != call.callType)
+                ) {
                     salesCallDao.insertSalesCall(
                         existing.copy(
+                            salespersonPhone = salespersonPhone,
                             duration = call.duration,
                             buyerName = call.name,
                             personId = call.personId ?: existing.personId,
                             callType = call.callType,
+                            tenantId = session.tenantId,
                             syncStatus = "PENDING"
                         )
                     )
@@ -924,7 +941,11 @@ class CallViewModel @Inject constructor(
         viewModelScope.launch {
             _isCrmLoading.value = true
             try {
-                leadMasterRepository.syncAllCrmData(forceFull = forceFull)
+                leadMasterRepository.syncAllCrmData(forceFull = forceFull).onFailure {
+                    _crmUpdateFeedback.tryEmit(
+                        CrmUpdateFeedback("Lead sync paused. Check your connection and company access.", isError = true)
+                    )
+                }
             } catch (e: Exception) {
                 DeveloperLogger.warning("CRM_LOAD_FAILED", "Failed syncing CRM pipeline from Supabase: ${e.message}")
             } finally {

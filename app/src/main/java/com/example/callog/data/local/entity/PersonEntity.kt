@@ -9,7 +9,8 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["displayName"]),
         Index(value = ["updatedAt"]),
-        Index(value = ["deletedAt"])
+        Index(value = ["deletedAt"]),
+        Index(value = ["tenantId"])
     ]
 )
 data class PersonEntity(
@@ -20,5 +21,6 @@ data class PersonEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val syncStatus: String = "PENDING",
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    val tenantId: String? = null
 )

@@ -13,7 +13,6 @@ import com.example.callog.domain.model.LeadStatus
 import com.example.callog.domain.model.Person
 import com.example.callog.domain.repository.FirestoreRepository
 import com.example.callog.domain.repository.LeadMasterRepository
-import com.example.callog.domain.repository.LeadRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.service.simulator.CallSimulatorManager
 import com.example.callog.presentation.components.CrmFieldChange
@@ -106,7 +105,6 @@ fun buildPostCallWrapUpChanges(
 class PostCallCrmViewModel @Inject constructor(
     private val leadMasterRepository: LeadMasterRepository,
     private val personRepository: PersonRepository,
-    private val leadRepository: LeadRepository,
     private val firestoreRepository: FirestoreRepository,
     private val callSimulatorManager: CallSimulatorManager
 ) : ViewModel() {
@@ -138,7 +136,6 @@ class PostCallCrmViewModel @Inject constructor(
                 if (person == null && normPhone.isNotBlank()) {
                     person = runCatching { personRepository.findPersonByNormalizedPhone(normPhone) }.getOrNull()
                 }
-                val legacyLead = person?.let { runCatching { leadRepository.getLeadForPerson(it.id) }.getOrNull() }
 
                 val directMaster = if (context.phoneNumber.isNotBlank()) {
                     runCatching { leadMasterRepository.findLeadByPhone(context.phoneNumber) }.getOrNull()
@@ -154,7 +151,7 @@ class PostCallCrmViewModel @Inject constructor(
                         isLoading = false,
                         resolvedDisplayName = bestName,
                         person = person,
-                        legacyLead = legacyLead
+                        legacyLead = null
                     )
                 }
 
@@ -298,39 +295,9 @@ class PostCallCrmViewModel @Inject constructor(
                     }
                 }
 
-                // 4. Mirror updates to legacy local Person/Lead record if present
                 val personId = state.person?.id ?: callCtx.personId
-                if (personId != null) {
-                    val localDraft = request.localLeadDraft
-                    if (profile == null && localDraft != null) {
-                        val curStatus = state.legacyLead?.status ?: LeadStatus.NEW
-                        val curPriority = state.legacyLead?.priority ?: LeadPriority.MEDIUM
-                        if (localDraft.status != curStatus) {
-                            leadRepository.updateLeadStatus(personId, localDraft.status)
-                            savedCount++
-                        }
-                        if (localDraft.priority != curPriority) {
-                            leadRepository.updateLeadPriority(personId, localDraft.priority)
-                            savedCount++
-                        }
-                    }
-                    val trimmedNotes = request.notes.trim()
-                    if (trimmedNotes.isNotBlank()) {
-                        leadRepository.updateLeadNotes(personId, trimmedNotes)
-                        if (profile == null) savedCount++
-                    }
-                    if (request.followUpDays != null) {
-                        val followUpMillis = System.currentTimeMillis() + (request.followUpDays * 24L * 60L * 60L * 1000L)
-                        leadRepository.updateLeadFollowUp(personId, followUpMillis)
-                        if (profile == null) savedCount++
-                    }
-                    val refreshedLegacy = runCatching { leadRepository.getLeadForPerson(personId) }.getOrNull()
-                    if (refreshedLegacy != null) {
-                        _uiState.update { it.copy(legacyLead = refreshedLegacy) }
-                    }
-                }
 
-                // 5. Persist simulated calls so they appear in local Call History / Analytics
+                // 4. Persist simulated calls so they appear in local Call History / Analytics
                 if (callCtx.isSimulated) {
                     callSimulatorManager.persistCompletedCall(
                         session = CallSessionState(

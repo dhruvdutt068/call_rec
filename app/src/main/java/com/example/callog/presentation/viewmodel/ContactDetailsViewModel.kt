@@ -11,7 +11,6 @@ import com.example.callog.domain.repository.CallRepository
 import com.example.callog.domain.repository.DeviceContactsRepository
 import com.example.callog.domain.repository.FirestoreRepository
 import com.example.callog.domain.repository.LeadMasterRepository
-import com.example.callog.domain.repository.LeadRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.repository.RingtoneRepository
 import com.example.callog.presentation.components.CrmUpdateFeedback
@@ -65,7 +64,6 @@ data class ContactRingtoneUiState(
 class ContactDetailsViewModel @Inject constructor(
     private val callRepository: CallRepository,
     private val personRepository: PersonRepository,
-    private val leadRepository: LeadRepository,
     private val leadMasterRepository: LeadMasterRepository,
     private val firestoreRepository: FirestoreRepository,
     private val contactRingtoneCoordinator: ContactRingtoneCoordinator,
@@ -134,7 +132,6 @@ class ContactDetailsViewModel @Inject constructor(
                         (person != null && log.personId == person.id) ||
                             normalizedSet.contains(PhoneNumberNormalizer.normalize(log.number))
                     }
-                    val legacyLead = person?.let { runCatching { leadRepository.getLeadForPerson(it.id) }.getOrNull() }
 
                     val dto = ContactDto(
                         contactId = person?.id ?: "LM_${directLeadMaster.id}",
@@ -149,11 +146,9 @@ class ContactDetailsViewModel @Inject constructor(
                     _uiState.value = ContactDetailUiState.Success(
                         contact = dto,
                         person = person,
-                        lead = legacyLead,
+                        lead = null,
                         aliases = person?.aliases ?: emptyList(),
-                        interactionHistory = matchedLogs,
-                        lastFeedbackRating = legacyLead?.feedbackRating,
-                        feedbackNotes = legacyLead?.feedback ?: legacyLead?.notes
+                        interactionHistory = matchedLogs
                     )
                     refreshRingtoneState(dto, person)
                     if (directLeadMaster.isLocalOnly && directLeadMaster.normalizedMobile.isNotBlank()) {
@@ -180,8 +175,6 @@ class ContactDetailsViewModel @Inject constructor(
                         }
                     }
 
-                    val lead = runCatching { leadRepository.getLeadForPerson(person.id) }.getOrNull()
-
                     val dto = ContactDto(
                         contactId = person.id,
                         name = person.displayName,
@@ -194,11 +187,9 @@ class ContactDetailsViewModel @Inject constructor(
                     _uiState.value = ContactDetailUiState.Success(
                         contact = dto,
                         person = person,
-                        lead = lead,
+                        lead = null,
                         aliases = person.aliases,
-                        interactionHistory = matchedLogs,
-                        lastFeedbackRating = lead?.feedbackRating,
-                        feedbackNotes = lead?.feedback ?: lead?.notes
+                        interactionHistory = matchedLogs
                     )
                     refreshRingtoneState(dto, person)
 
@@ -575,122 +566,6 @@ class ContactDetailsViewModel @Inject constructor(
         }
     }
 
-    // ── Legacy Lead Compatibility Actions ──
-
-    fun applyLocalLeadDraft(draft: LocalLeadDraft) {
-        val pId = currentPersonId ?: return
-        val currentLead = (_uiState.value as? ContactDetailUiState.Success)?.lead
-        val currentStatus = currentLead?.status ?: LeadStatus.NEW
-        val currentPriority = currentLead?.priority ?: LeadPriority.MEDIUM
-        viewModelScope.launch {
-            try {
-                var updatedCount = 0
-                if (draft.status != currentStatus) {
-                    leadRepository.updateLeadStatus(pId, draft.status)
-                    updatedCount++
-                }
-                if (draft.priority != currentPriority) {
-                    leadRepository.updateLeadPriority(pId, draft.priority)
-                    updatedCount++
-                }
-                val updatedLead = leadRepository.getLeadForPerson(pId)
-                val current = _uiState.value
-                if (current is ContactDetailUiState.Success && updatedLead != null) {
-                    _uiState.value = current.copy(lead = updatedLead)
-                }
-                if (updatedCount > 0) {
-                    val msg = if (updatedCount == 1) "Lead detail updated" else "Updated $updatedCount lead details"
-                    _updateFeedback.tryEmit(CrmUpdateFeedback(msg))
-                }
-            } catch (e: Exception) {
-                _updateFeedback.tryEmit(CrmUpdateFeedback(e.message ?: "Failed to update lead details", isError = true))
-            }
-        }
-    }
-
-    fun updateLeadStatus(status: LeadStatus) {
-        val pId = currentPersonId ?: return
-        viewModelScope.launch {
-            leadRepository.updateLeadStatus(pId, status)
-            val updatedLead = leadRepository.getLeadForPerson(pId)
-            val current = _uiState.value
-            if (current is ContactDetailUiState.Success && updatedLead != null) {
-                _uiState.value = current.copy(lead = updatedLead)
-            }
-            _updateFeedback.tryEmit(CrmUpdateFeedback("Lead status updated"))
-        }
-    }
-
-    fun updateLeadPriority(priority: LeadPriority) {
-        val pId = currentPersonId ?: return
-        viewModelScope.launch {
-            leadRepository.updateLeadPriority(pId, priority)
-            val updatedLead = leadRepository.getLeadForPerson(pId)
-            val current = _uiState.value
-            if (current is ContactDetailUiState.Success && updatedLead != null) {
-                _uiState.value = current.copy(lead = updatedLead)
-            }
-            _updateFeedback.tryEmit(CrmUpdateFeedback("Lead priority updated"))
-        }
-    }
-
-    fun updateLeadNotes(notes: String) {
-        val pId = currentPersonId ?: return
-        viewModelScope.launch {
-            leadRepository.updateLeadNotes(pId, notes)
-            val updatedLead = leadRepository.getLeadForPerson(pId)
-            val current = _uiState.value
-            if (current is ContactDetailUiState.Success && updatedLead != null) {
-                _uiState.value = current.copy(lead = updatedLead)
-            }
-            _updateFeedback.tryEmit(CrmUpdateFeedback("Local notes updated"))
-        }
-    }
-
-    fun updateLeadFeedback(feedback: String, rating: Int? = null) {
-        val pId = currentPersonId ?: return
-        viewModelScope.launch {
-            leadRepository.updateLeadFeedback(pId, feedback, rating)
-            val updatedLead = leadRepository.getLeadForPerson(pId)
-            val current = _uiState.value
-            if (current is ContactDetailUiState.Success && updatedLead != null) {
-                _uiState.value = current.copy(
-                    lead = updatedLead,
-                    lastFeedbackRating = rating,
-                    feedbackNotes = feedback
-                )
-            }
-            _updateFeedback.tryEmit(CrmUpdateFeedback("Client feedback saved"))
-        }
-    }
-
-    fun updateLeadFollowUp(nextFollowUpAt: Long?) {
-        val pId = currentPersonId ?: return
-        viewModelScope.launch {
-            leadRepository.updateLeadFollowUp(pId, nextFollowUpAt)
-            val updatedLead = leadRepository.getLeadForPerson(pId)
-            val current = _uiState.value
-            if (current is ContactDetailUiState.Success && updatedLead != null) {
-                _uiState.value = current.copy(lead = updatedLead)
-            }
-            _updateFeedback.tryEmit(
-                CrmUpdateFeedback(if (nextFollowUpAt == null) "Follow-up cleared" else "Follow-up scheduled")
-            )
-        }
-    }
-
-    fun archiveLead() {
-        val pId = currentPersonId ?: return
-        viewModelScope.launch {
-            leadRepository.archiveLead(pId)
-            val updatedLead = leadRepository.getLeadForPerson(pId)
-            val current = _uiState.value
-            if (current is ContactDetailUiState.Success && updatedLead != null) {
-                _uiState.value = current.copy(lead = updatedLead)
-            }
-        }
-    }
-
     // ── Custom Contact Ringtone Actions ──
 
     private fun refreshRingtoneState(contact: ContactDto, person: Person?) {
@@ -842,6 +717,13 @@ class ContactDetailsViewModel @Inject constructor(
     }
 
     fun applyFeedbackResult(rating: Int, notes: String) {
-        updateLeadFeedback(notes, rating)
+        val formatted = buildString {
+            append("[Client Feedback: $rating/5]")
+            if (notes.isNotBlank()) {
+                append(" ")
+                append(notes.trim())
+            }
+        }
+        addMasterNote(formatted)
     }
 }

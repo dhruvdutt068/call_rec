@@ -125,4 +125,16 @@ interface ConversationDao {
 
     @Query("SELECT * FROM conversation_messages WHERE syncStatus != 'SYNCED'")
     suspend fun getPendingMessages(): List<ConversationMessageEntity>
+
+    @Query("DELETE FROM conversation_messages")
+    suspend fun clearAllMessages()
+
+    @Query("DELETE FROM conversations")
+    suspend fun clearAllConversations()
+
+    @Transaction
+    suspend fun clearAll() {
+        clearAllMessages()
+        clearAllConversations()
+    }
 }

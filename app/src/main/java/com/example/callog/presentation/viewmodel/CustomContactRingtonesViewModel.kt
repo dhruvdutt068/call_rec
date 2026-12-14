@@ -16,7 +16,6 @@ import com.example.callog.domain.model.LeadStatus
 import com.example.callog.domain.model.Person
 import com.example.callog.domain.repository.DeviceContactsRepository
 import com.example.callog.domain.repository.LeadMasterRepository
-import com.example.callog.domain.repository.LeadRepository
 import com.example.callog.domain.repository.PersonRepository
 import com.example.callog.domain.repository.RingtoneRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -288,7 +287,6 @@ internal object RingtoneContactMerger {
 class CustomContactRingtonesViewModel @Inject constructor(
     private val deviceContactsRepository: DeviceContactsRepository,
     private val leadMasterRepository: LeadMasterRepository,
-    private val leadRepository: LeadRepository,
     private val personRepository: PersonRepository,
     private val contactRingtoneCoordinator: ContactRingtoneCoordinator,
     private val ringtoneRepository: RingtoneRepository
@@ -304,37 +302,13 @@ class CustomContactRingtonesViewModel @Inject constructor(
     private val _feedback = MutableSharedFlow<RingtoneActionMessage>(extraBufferCapacity = 4)
     val feedback: SharedFlow<RingtoneActionMessage> = _feedback.asSharedFlow()
 
-    private val _localLeadsWithPhones = leadRepository.getAllLeadsFlow().map { leads ->
-        val activeLeads = leads.filter { it.status != LeadStatus.UNKNOWN && !it.isArchived }
-        val result = ArrayList<Pair<Lead, List<String>>>(activeLeads.size)
-        val personRingtoneSnapshot = HashMap<String, Pair<String, String>>()
-        for (lead in activeLeads) {
-            val person: Person? = runCatching { personRepository.getPersonById(lead.personId) }.getOrNull()
-            val phones = person?.phoneNumbers?.map { it.phoneNumber }.orEmpty()
-            if (phones.isNotEmpty()) {
-                result.add(lead to phones)
-            }
-            if (person != null) {
-                val pUri = ringtoneRepository.personSpecific(person.id)
-                if (pUri != null) {
-                    personRingtoneSnapshot[person.id] = pUri.toString() to ringtoneRepository.getRingtoneTitle(pUri)
-                }
-            }
-        }
-        if (personRingtoneSnapshot.isNotEmpty()) {
-            _personRingtones.value = _personRingtones.value + personRingtoneSnapshot
-        }
-        result
-    }
-
     private val _mergedDataFlow = combine(
         deviceContactsRepository.observeContacts(),
         leadMasterRepository.observeAllLeads(),
         leadMasterRepository.observeLookups(),
-        _localLeadsWithPhones,
         _contactRingtones
-    ) { deviceContacts, leadSummaries, lookups, localLeads, ringtoneMap ->
-        MergedSourceBundle(deviceContacts, leadSummaries, lookups, localLeads, ringtoneMap)
+    ) { deviceContacts, leadSummaries, lookups, ringtoneMap ->
+        MergedSourceBundle(deviceContacts, leadSummaries, lookups, emptyList(), ringtoneMap)
     }
 
     private val _uiControlsFlow = combine(

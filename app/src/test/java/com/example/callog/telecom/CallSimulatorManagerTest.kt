@@ -40,7 +40,6 @@ class CallSimulatorManagerTest {
         Dispatchers.setMain(testDispatcher)
         val fakeContext = createFakeContext()
         val fakePersonRepo = CallSessionManagerTest.FakePersonRepository()
-        val fakeLeadRepo = CallSessionManagerTest.FakeLeadRepository()
         val fakeCallRepo = CallSessionManagerTest.FakeCallRepository()
         val fakeSimRepo = CallSessionManagerTest.FakeSimRepository(fakeContext)
         val fakeRingtoneCtrl = CallSessionManagerTest.FakeRingtoneController(fakeContext)
@@ -53,7 +52,6 @@ class CallSimulatorManagerTest {
         callSessionManager = CallSessionManager(
             context = fakeContext,
             personRepository = fakePersonRepo,
-            leadRepository = fakeLeadRepo,
             callRepository = fakeCallRepo,
             simRepository = fakeSimRepo,
             ringtoneController = fakeRingtoneCtrl,
@@ -258,6 +256,7 @@ class CallSimulatorManagerTest {
         override suspend fun getLatestCallsForPerson(personId: String, limit: Int): List<CallEntity> = emptyList()
         override suspend fun updatePersonIdForNumber(number: String, personId: String) {}
         override suspend fun reassignCallsPersonId(oldPersonId: String, newPersonId: String) {}
+        override suspend fun clearAllPersonIds() {}
     }
 
     class FakeSalesCallDao : SalesCallDao {
@@ -277,6 +276,9 @@ class CallSimulatorManagerTest {
 
         override suspend fun getSalesCallByCallId(callId: Long): SalesCallEntity? =
             insertedSalesCalls.find { it.callId == callId }
+
+        override suspend fun getSalesCallBySalespersonAndCallId(salespersonPhone: String, callId: Long): SalesCallEntity? =
+            insertedSalesCalls.find { it.salespersonPhone == salespersonPhone && it.callId == callId }
 
         override fun getSalesCallsBySalesperson(phone: String): Flow<List<SalesCallEntity>> =
             flowOf(insertedSalesCalls.filter { it.salespersonPhone == phone })

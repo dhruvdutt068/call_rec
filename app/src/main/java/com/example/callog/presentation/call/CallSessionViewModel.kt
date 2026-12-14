@@ -7,7 +7,7 @@ import com.example.callog.domain.call.CallAction
 import com.example.callog.domain.call.CallSessionState
 import com.example.callog.domain.call.CallState
 import com.example.callog.domain.repository.CallRepository
-import com.example.callog.domain.repository.LeadRepository
+import com.example.callog.domain.repository.LeadMasterRepository
 import com.example.callog.domain.service.CallSessionManager
 import com.example.callog.domain.service.simulator.CallSimulatorManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -35,7 +35,7 @@ sealed interface CallUiState {
 @HiltViewModel
 class CallSessionViewModel @Inject constructor(
     private val callSessionManager: CallSessionManager,
-    private val leadRepository: LeadRepository,
+    private val leadMasterRepository: LeadMasterRepository,
     private val callRepository: CallRepository,
     private val callSimulatorManager: CallSimulatorManager
 ) : ViewModel() {
@@ -119,14 +119,26 @@ class CallSessionViewModel @Inject constructor(
         scheduleFollowUpDays: Int?
     ) {
         viewModelScope.launch {
-            val personId = session.personId
-            if (personId != null) {
+            val masterLead = if (session.phoneNumber.isNotBlank()) {
+                runCatching { leadMasterRepository.findLeadByPhone(session.phoneNumber) }.getOrNull()
+            } else null
+
+            if (masterLead != null) {
                 if (notes.isNotBlank()) {
-                    leadRepository.updateLeadNotes(personId, notes)
+                    leadMasterRepository.addNote(masterLead.id, "[Post-Call: ${outcome.label}] ${notes.trim()}", "Sales Rep")
                 }
                 if (scheduleFollowUpDays != null) {
                     val followUpTime = System.currentTimeMillis() + (scheduleFollowUpDays * 24L * 60L * 60L * 1000L)
-                    leadRepository.updateLeadFollowUp(personId, followUpTime)
+                    val dueIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }.format(java.util.Date(followUpTime))
+                    leadMasterRepository.createTask(
+                        leadId = masterLead.id,
+                        title = "Follow-up call (${outcome.label})",
+                        taskType = "call",
+                        dueAtIso = dueIso,
+                        assigneeId = masterLead.fkSalesOwner ?: masterLead.fkPresalesOwner
+                    )
                 }
             }
 
