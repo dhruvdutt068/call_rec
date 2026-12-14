@@ -1,0 +1,107 @@
+workflows:
+  android-debug:
+    name: Android Debug APKs (Dev & Prod)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      java: 21
+      # After creating this group in Codemagic UI -> Environment variables
+      # (with GOOGLE_SERVICES_JSON and optional SECRETS_PROPERTIES), uncomment:
+      # groups:
+      #   - firebase_credentials
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+    scripts:
+      - name: Set Android SDK location
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+      - name: Restore Firebase and optional secrets config
+        script: |
+          if [ ! -f "$CM_BUILD_DIR/app/google-services.json" ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '^[[:space:]]*{'; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$CM_BUILD_DIR/app/google-services.json"
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | (base64 --decode 2>/dev/null || base64 -D) > "$CM_BUILD_DIR/app/google-services.json"
+              fi
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON."
+            else
+              echo "ERROR: app/google-services.json is missing (gitignored) and GOOGLE_SERVICES_JSON is not set."
+              echo "Add GOOGLE_SERVICES_JSON (raw JSON or base64-encoded) in Codemagic UI -> Environment variables under a group (e.g. 'firebase_credentials') and uncomment 'groups' in codemagic.yaml."
+              exit 1
+            fi
+          fi
+
+          if [ -n "${SECRETS_PROPERTIES:-}" ] && [ ! -f "$CM_BUILD_DIR/secrets.properties" ]; then
+            if printf '%s' "$SECRETS_PROPERTIES" | grep -qE '^[a-zA-Z0-9_]+\.[a-zA-Z0-9_.-]+='; then
+              printf '%s\n' "$SECRETS_PROPERTIES" > "$CM_BUILD_DIR/secrets.properties"
+            else
+              printf '%s' "$SECRETS_PROPERTIES" | (base64 --decode 2>/dev/null || base64 -D) > "$CM_BUILD_DIR/secrets.properties"
+            fi
+            echo "Restored secrets.properties from SECRETS_PROPERTIES."
+          fi
+      - name: Build Dev & Prod Debug APKs
+        script: |
+          chmod +x ./gradlew
+          ./gradlew assembleDevDebug assembleProdDebug \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Dkotlin.daemon.jvmargs="-Xmx2048m -XX:MaxMetaspaceSize=512m" \
+            --no-daemon
+    artifacts:
+      - app/build/outputs/**/*.apk
+
+  android-prod-release-unsigned:
+    name: Android Prod Release APK (Unsigned)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      java: 21
+      # After creating this group in Codemagic UI -> Environment variables
+      # (with GOOGLE_SERVICES_JSON and optional SECRETS_PROPERTIES), uncomment:
+      # groups:
+      #   - firebase_credentials
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+    scripts:
+      - name: Set Android SDK location
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+      - name: Restore Firebase and optional secrets config
+        script: |
+          if [ ! -f "$CM_BUILD_DIR/app/google-services.json" ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '^[[:space:]]*{'; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$CM_BUILD_DIR/app/google-services.json"
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | (base64 --decode 2>/dev/null || base64 -D) > "$CM_BUILD_DIR/app/google-services.json"
+              fi
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON."
+            else
+              echo "ERROR: app/google-services.json is missing (gitignored) and GOOGLE_SERVICES_JSON is not set."
+              echo "Add GOOGLE_SERVICES_JSON (raw JSON or base64-encoded) in Codemagic UI -> Environment variables under a group (e.g. 'firebase_credentials') and uncomment 'groups' in codemagic.yaml."
+              exit 1
+            fi
+          fi
+
+          if [ -n "${SECRETS_PROPERTIES:-}" ] && [ ! -f "$CM_BUILD_DIR/secrets.properties" ]; then
+            if printf '%s' "$SECRETS_PROPERTIES" | grep -qE '^[a-zA-Z0-9_]+\.[a-zA-Z0-9_.-]+='; then
+              printf '%s\n' "$SECRETS_PROPERTIES" > "$CM_BUILD_DIR/secrets.properties"
+            else
+              printf '%s' "$SECRETS_PROPERTIES" | (base64 --decode 2>/dev/null || base64 -D) > "$CM_BUILD_DIR/secrets.properties"
+            fi
+            echo "Restored secrets.properties from SECRETS_PROPERTIES."
+          fi
+      - name: Build Unsigned Prod Release APK
+        script: |
+          chmod +x ./gradlew
+          ./gradlew assembleProdRelease \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Dkotlin.daemon.jvmargs="-Xmx2048m -XX:MaxMetaspaceSize=512m" \
+            --no-daemon
+    artifacts:
+      - app/build/outputs/**/*.apk
+      - app/build/outputs/**/mapping.txt
