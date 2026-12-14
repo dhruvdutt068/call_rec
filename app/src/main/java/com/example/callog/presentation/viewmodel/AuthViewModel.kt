@@ -4,20 +4,31 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.callog.BuildConfig
+import com.example.callog.data.local.entity.CrmSessionEntity
 import com.example.callog.domain.model.AuthSessionState
+import com.example.callog.domain.model.OrganizationMembership
 import com.example.callog.domain.repository.AuthRepository
 import com.example.callog.domain.service.SyncManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @Immutable
+data class PendingOrgSwitch(
+    val target: OrganizationMembership,
+    val pendingCount: Int
+)
+
+@Immutable
 data class AuthUiState(
     val isLoading: Boolean = false,
+    val isSwitchingOrganization: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null
 )
@@ -29,6 +40,14 @@ class AuthViewModel @Inject constructor(
 ) : ViewModel() {
 
     val authState: StateFlow<AuthSessionState> = authRepository.authState
+
+    val crmSession: StateFlow<CrmSessionEntity?> = authRepository.observeCrmSession()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    private val _pendingSwitchTarget = MutableStateFlow<PendingOrgSwitch?>(null)
+    val pendingSwitchTarget: StateFlow<PendingOrgSwitch?> = _pendingSwitchTarget.asStateFlow()
+
+    private var pendingSwitchCallback: (() -> Unit)? = null
 
     private val _isDevBypassActive = MutableStateFlow(false)
     val isDevBypassActive: StateFlow<Boolean> = _isDevBypassActive.asStateFlow()
@@ -214,6 +233,100 @@ class AuthViewModel @Inject constructor(
                 }
             )
         }
+    }
+
+    fun refreshOrganizations() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null) }
+            val result = authRepository.refreshOrganizations()
+            result.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = mapReadableAuthError(err)) }
+            }
+        }
+    }
+
+    fun requestOrganizationSwitch(
+        target: OrganizationMembership,
+        onSwitched: () -> Unit = {}
+    ) {
+        val current = authState.value as? AuthSessionState.Authenticated ?: return
+        val sessionEnabled = crmSession.value?.enabled ?: true
+        if (current.activeTenantId == target.tenantId && sessionEnabled) {
+            onSwitched()
+            return
+        }
+        viewModelScope.launch {
+            val pendingCount = authRepository.getPendingUnsyncedCount()
+            if (pendingCount > 0) {
+                pendingSwitchCallback = onSwitched
+                _pendingSwitchTarget.value = PendingOrgSwitch(target = target, pendingCount = pendingCount)
+            } else {
+                executeOrganizationSwitch(target.tenantId, onSwitched)
+            }
+        }
+    }
+
+    fun confirmOrganizationSwitch() {
+        val pending = _pendingSwitchTarget.value ?: return
+        val callback = pendingSwitchCallback ?: {}
+        _pendingSwitchTarget.value = null
+        pendingSwitchCallback = null
+        viewModelScope.launch {
+            executeOrganizationSwitch(pending.target.tenantId, callback)
+        }
+    }
+
+    fun dismissOrganizationSwitch() {
+        _pendingSwitchTarget.value = null
+        pendingSwitchCallback = null
+    }
+
+    fun reconnectActiveOrganization(onReconnected: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSwitchingOrganization = true, errorMessage = null, infoMessage = null) }
+            val orgs = authRepository.refreshOrganizations().getOrNull().orEmpty()
+            val targetId = orgs.firstOrNull { it.isActive }?.tenantId
+                ?: orgs.firstOrNull()?.tenantId
+                ?: (authState.value as? AuthSessionState.Authenticated)?.activeTenantId
+            if (targetId.isNullOrBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isSwitchingOrganization = false,
+                        errorMessage = "No active company found for your account. Contact your administrator."
+                    )
+                }
+                return@launch
+            }
+            executeOrganizationSwitch(targetId, onReconnected)
+        }
+    }
+
+    private suspend fun executeOrganizationSwitch(
+        targetTenantId: String,
+        onSwitched: () -> Unit
+    ) {
+        _uiState.update { it.copy(isSwitchingOrganization = true, errorMessage = null, infoMessage = null) }
+        val result = authRepository.switchOrganization(targetTenantId)
+        result.fold(
+            onSuccess = { switched ->
+                _uiState.update {
+                    it.copy(
+                        isSwitchingOrganization = false,
+                        errorMessage = null,
+                        infoMessage = "Switched to ${switched.activeTenantName ?: "new company"}."
+                    )
+                }
+                onSwitched()
+            },
+            onFailure = { err ->
+                _uiState.update {
+                    it.copy(
+                        isSwitchingOrganization = false,
+                        errorMessage = mapReadableAuthError(err)
+                    )
+                }
+            }
+        )
     }
 
     private fun mapReadableAuthError(err: Throwable): String {

@@ -20,9 +20,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.example.callog.di.TelecomEntryPoint
+import com.example.callog.domain.model.AuthSessionState
 import com.example.callog.presentation.components.AllSetQuickActionsSheet
 import com.example.callog.presentation.components.CallogBottomNavigation
+import com.example.callog.presentation.components.CompanySwitcherBottomSheet
+import com.example.callog.presentation.components.DrawerCompanySwitcherCard
+import com.example.callog.presentation.components.UnsyncedChangesSwitchDialog
 import com.example.callog.presentation.screens.analytics.AnalyticsScreen
 import com.example.callog.presentation.screens.contacts.ContactDetailsScreen
 import com.example.callog.presentation.screens.contacts.ContactsScreen
@@ -41,6 +46,7 @@ import com.example.callog.presentation.screens.tasks.TaskDetailsScreen
 import com.example.callog.presentation.screens.tasks.TaskListScreen
 import com.example.callog.presentation.theme.*
 import com.example.callog.presentation.viewmodel.AnalyticsViewModel
+import com.example.callog.presentation.viewmodel.AuthViewModel
 import com.example.callog.presentation.viewmodel.CallViewModel
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.launch
@@ -78,11 +84,17 @@ fun CrmNav3Container(
     onDarkThemeChange: (Boolean) -> Unit,
     onCallClick: (Long) -> Unit,
     onNavigateToDeveloperDashboard: () -> Unit,
+    authViewModel: AuthViewModel = hiltViewModel(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val authState by authViewModel.authState.collectAsState()
+    val authUiState by authViewModel.uiState.collectAsState()
+    val crmSession by authViewModel.crmSession.collectAsState()
+    val pendingOrgSwitch by authViewModel.pendingSwitchTarget.collectAsState()
+    var showCompanySwitcherSheet by remember { mutableStateOf(false) }
 
     val telecomEntryPoint = remember(context) {
         EntryPointAccessors.fromApplication(context.applicationContext, TelecomEntryPoint::class.java)
@@ -274,6 +286,25 @@ fun CrmNav3Container(
                         }
 
                         Spacer(modifier = Modifier.height(AllSetSpacing.xs))
+
+                        val signedInUser = authState as? AuthSessionState.Authenticated
+                        if (signedInUser != null) {
+                            DrawerCompanySwitcherCard(
+                                activeTenantName = signedInUser.activeTenantName,
+                                activeTenantSlug = signedInUser.activeTenantSlug,
+                                activeTenantId = signedInUser.activeTenantId,
+                                organizationCount = signedInUser.organizations.size,
+                                isSessionPaused = crmSession?.enabled == false,
+                                isSwitching = authUiState.isSwitchingOrganization,
+                                onClick = {
+                                    if (signedInUser.organizations.isEmpty()) {
+                                        authViewModel.refreshOrganizations()
+                                    }
+                                    showCompanySwitcherSheet = true
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AllSetSpacing.xs))
+                        }
 
                         Text(
                             text = "WORKSPACE",
@@ -859,6 +890,39 @@ fun CrmNav3Container(
             },
             containerColor = MaterialTheme.colorScheme.surface,
             shape = CallogShapes.dialog
+        )
+    }
+
+    val activeAuthUser = authState as? AuthSessionState.Authenticated
+    if (showCompanySwitcherSheet && activeAuthUser != null) {
+        CompanySwitcherBottomSheet(
+            organizations = activeAuthUser.organizations,
+            activeTenantId = activeAuthUser.activeTenantId,
+            isSwitching = authUiState.isSwitchingOrganization,
+            errorMessage = authUiState.errorMessage,
+            onSelectOrganization = { org ->
+                authViewModel.requestOrganizationSwitch(org) {
+                    showCompanySwitcherSheet = false
+                    closeDrawer()
+                    multiStack.selectTab(CrmBottomTab.CRM)
+                }
+            },
+            onRefresh = { authViewModel.refreshOrganizations() },
+            onDismiss = {
+                authViewModel.clearMessages()
+                showCompanySwitcherSheet = false
+            }
+        )
+    }
+
+    pendingOrgSwitch?.let { pending ->
+        UnsyncedChangesSwitchDialog(
+            targetCompanyName = pending.target.name,
+            pendingCount = pending.pendingCount,
+            onConfirmSwitch = {
+                authViewModel.confirmOrganizationSwitch()
+            },
+            onDismiss = { authViewModel.dismissOrganizationSwitch() }
         )
     }
 }

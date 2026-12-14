@@ -58,7 +58,11 @@ fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val authState by authViewModel.authState.collectAsState()
+    val authUiState by authViewModel.uiState.collectAsState()
+    val crmSession by authViewModel.crmSession.collectAsState()
+    val pendingOrgSwitch by authViewModel.pendingSwitchTarget.collectAsState()
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showCompanySwitcherSheet by remember { mutableStateOf(false) }
 
     var developerModeClicks by remember { mutableStateOf(0) }
     var showDeveloperPinDialog by remember { mutableStateOf(false) }
@@ -194,6 +198,103 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            // Active Organization & Multi-Org Company Switcher
+                            val activeOrgDisplayName = signedInUser.activeTenantName?.takeIf { it.isNotBlank() }
+                                ?: signedInUser.activeTenantSlug?.takeIf { it.isNotBlank() }
+                                ?: signedInUser.activeTenantId?.take(8)?.let { "Company $it" }
+                                ?: "Not Assigned"
+                            val isSessionPaused = crmSession?.enabled == false
+
+                            if (isSessionPaused) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Company access changed or paused. Reconnect to clear stale data and load your active company.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Button(
+                                            onClick = { authViewModel.reconnectActiveOrganization() },
+                                            enabled = !authUiState.isSwitchingOrganization,
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Reconnect & Refresh Company Data", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Business,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Active Company",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = activeOrgDisplayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    val orgMeta = buildList {
+                                        if (!signedInUser.activeTenantSlug.isNullOrBlank()) add(signedInUser.activeTenantSlug)
+                                        if (signedInUser.organizations.size > 1) add("${signedInUser.organizations.size} companies available")
+                                    }.joinToString(" • ")
+                                    if (orgMeta.isNotBlank()) {
+                                        Text(
+                                            text = orgMeta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (signedInUser.organizations.isEmpty()) {
+                                            authViewModel.refreshOrganizations()
+                                        }
+                                        showCompanySwitcherSheet = true
+                                    },
+                                    enabled = !authUiState.isSwitchingOrganization,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Switch", fontWeight = FontWeight.SemiBold)
                                 }
                             }
 
@@ -1043,6 +1144,35 @@ fun SettingsScreen(
             },
             isSuspendedDueToChange = false,
             onDismiss = { showSimWizardDialog = false }
+        )
+    }
+
+    val signedInUserForSheet = authState as? AuthSessionState.Authenticated
+    if (showCompanySwitcherSheet && signedInUserForSheet != null) {
+        com.example.callog.presentation.components.CompanySwitcherBottomSheet(
+            organizations = signedInUserForSheet.organizations,
+            activeTenantId = signedInUserForSheet.activeTenantId,
+            isSwitching = authUiState.isSwitchingOrganization,
+            errorMessage = authUiState.errorMessage,
+            onSelectOrganization = { org ->
+                authViewModel.requestOrganizationSwitch(org) {
+                    showCompanySwitcherSheet = false
+                }
+            },
+            onRefresh = { authViewModel.refreshOrganizations() },
+            onDismiss = {
+                authViewModel.clearMessages()
+                showCompanySwitcherSheet = false
+            }
+        )
+    }
+
+    pendingOrgSwitch?.let { pending ->
+        com.example.callog.presentation.components.UnsyncedChangesSwitchDialog(
+            targetCompanyName = pending.target.name,
+            pendingCount = pending.pendingCount,
+            onConfirmSwitch = { authViewModel.confirmOrganizationSwitch() },
+            onDismiss = { authViewModel.dismissOrganizationSwitch() }
         )
     }
 }

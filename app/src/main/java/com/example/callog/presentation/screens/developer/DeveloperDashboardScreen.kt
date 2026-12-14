@@ -17,9 +17,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.example.callog.core.constants.Constants
+import com.example.callog.domain.model.AuthSessionState
 import com.example.callog.presentation.components.GlassyCard
 import com.example.callog.presentation.theme.*
+import com.example.callog.presentation.viewmodel.AuthViewModel
 import com.example.callog.presentation.viewmodel.CallViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -29,12 +32,15 @@ fun DeveloperDashboardScreen(
     onBackClick: () -> Unit,
     onNavigateToLogs: () -> Unit,
     onNavigateToRecordingDiagnostics: () -> Unit,
+    authViewModel: AuthViewModel = hiltViewModel(),
     modifier: Modifier = Modifier
 ) {
     BackHandler {
         onBackClick()
     }
     val context = LocalContext.current
+    val authState by authViewModel.authState.collectAsState()
+    val crmSession by authViewModel.crmSession.collectAsState()
     val syncLogs by viewModel.syncLogs.collectAsState()
     val allCalls by viewModel.callLogs.collectAsState()
     val allSalesCalls by viewModel.allSalesCalls.collectAsState()
@@ -43,7 +49,7 @@ fun DeveloperDashboardScreen(
 
 
     val pendingCallsCount = allCalls.count { it.syncStatus != "SYNCED" }
-    val pendingSalesCallsCount = allSalesCalls.count { it.syncStatus != "SYNCED" }
+    val pendingSalesCallsCount = allSalesCalls.count { it.syncStatus == "PENDING" || it.syncStatus == "FAILED" }
     val pendingRecordingsCount = allCalls.count { it.recordingPath != null && it.recordingUploadStatus != "SUCCESS" }
     val syncProgress by viewModel.syncProgress.collectAsState()
 
@@ -93,6 +99,66 @@ fun DeveloperDashboardScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            // Section 0: Multitenancy Isolation Diagnostics
+            val authed = authState as? AuthSessionState.Authenticated
+            DashboardSectionHeader(title = "Multitenancy Isolation")
+            GlassyCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Active Company", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = authed?.activeTenantName?.ifBlank { null }
+                                ?: authed?.activeTenantSlug?.ifBlank { null }
+                                ?: crmSession?.tenantId?.take(8)
+                                ?: "None",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Bound Tenant ID", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = crmSession?.tenantId?.take(18)?.let { "$it..." } ?: "Unbound",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("CRM Session Lock", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = when {
+                                crmSession == null -> "UNBOUND"
+                                crmSession?.enabled == true -> "ACTIVE (ENABLED)"
+                                else -> "PAUSED (LOCKED)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (crmSession?.enabled == true) CallogSemanticColors.SyncSuccess else MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Organizations / Tenant Calls", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "${authed?.organizations?.size ?: 0} orgs • ${allSalesCalls.size} sales_calls",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
             // Section 1: Health & Sync Status Card
             DashboardSectionHeader(title = "Synchronization Health")
             if (isSyncing) {
