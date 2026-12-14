@@ -24,8 +24,6 @@ import com.example.callog.domain.model.AuthSessionState
 import com.example.callog.domain.model.LeadOwnershipPolicy
 import com.example.callog.domain.model.LeadOwnershipTab
 import com.example.callog.presentation.components.*
-import com.example.callog.presentation.screens.analytics.AnalyticsScreen
-import com.example.callog.presentation.screens.dashboard.DashboardScreen
 import com.example.callog.presentation.screens.meetings.MeetingListScreen
 import com.example.callog.presentation.screens.tasks.TaskListScreen
 import com.example.callog.presentation.theme.*
@@ -37,10 +35,8 @@ enum class CrmSubTab(
     val icon: ImageVector
 ) {
     PIPELINE("Pipeline", Icons.Default.ViewKanban),
-    OVERVIEW("Overview", Icons.Default.Dashboard),
     TASKS("Tasks", Icons.Default.CheckCircle),
-    MEETINGS("Meetings", Icons.Default.Event),
-    ANALYTICS("Analytics", Icons.Default.BarChart)
+    MEETINGS("Meetings", Icons.Default.Event)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,12 +105,11 @@ fun CrmHubScreen(
                 }
             )
 
-            // Crisp accessible SecondaryScrollableTabRow
-            SecondaryScrollableTabRow(
+            // Crisp full-width 3-tab SecondaryTabRow (Pipeline, Tasks, Meetings)
+            SecondaryTabRow(
                 selectedTabIndex = selectedSubTab.ordinal,
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.primary,
-                edgePadding = AllSetSpacing.md,
                 divider = {
                     HorizontalDivider(
                         thickness = 1.dp,
@@ -164,14 +159,6 @@ fun CrmHubScreen(
                             onContactClick = onContactClick
                         )
                     }
-                    CrmSubTab.OVERVIEW -> {
-                        DashboardScreen(
-                            callViewModel = callViewModel,
-                            analyticsViewModel = analyticsViewModel,
-                            onViewAllLogsClick = onViewAllLogsClick,
-                            onCallClick = onCallClick
-                        )
-                    }
                     CrmSubTab.TASKS -> {
                         TaskListScreen(
                             onCreateTaskClick = onCreateTaskClick,
@@ -186,12 +173,6 @@ fun CrmHubScreen(
                             onMeetingClick = onMeetingClick,
                             isEmbedded = true,
                             viewModel = callViewModel
-                        )
-                    }
-                    CrmSubTab.ANALYTICS -> {
-                        AnalyticsScreen(
-                            viewModel = analyticsViewModel,
-                            isEmbedded = true
                         )
                     }
                 }

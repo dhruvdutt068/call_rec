@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
@@ -45,6 +46,16 @@ fun CallogAppBarWithSearch(
     onVoiceClick: (() -> Unit)? = null,
     shape: Shape = CallogShapes.pill
 ) {
+    if (scrollBehavior != null) {
+        // CallogAppBarWithSearch is a pinned search bar; clamp heightOffsetLimit to 0f
+        // so any attached nestedScrollConnection never consumes child scroll deltas.
+        SideEffect {
+            if (scrollBehavior.state.heightOffsetLimit != 0f) {
+                scrollBehavior.state.heightOffsetLimit = 0f
+            }
+        }
+    }
+
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
