@@ -3,6 +3,7 @@ package com.example.callog.data.repository
 import android.util.Log
 import androidx.room.withTransaction
 import com.example.callog.core.diagnostics.DeveloperLogger
+import com.example.callog.core.notification.CrmReminderScheduler
 import com.example.callog.data.local.database.CallVaultDatabase
 import com.example.callog.data.local.entity.CrmSessionEntity
 import com.example.callog.data.provider.ManualRingtoneOverrideStore
@@ -42,7 +43,8 @@ class AuthRepositoryImpl @Inject constructor(
     private val database: CallVaultDatabase,
     private val syncManager: Lazy<SyncManager>,
     private val ringtoneRepository: Lazy<RingtoneRepository>,
-    private val manualRingtoneOverrideStore: Lazy<ManualRingtoneOverrideStore>
+    private val manualRingtoneOverrideStore: Lazy<ManualRingtoneOverrideStore>,
+    private val crmReminderScheduler: Lazy<CrmReminderScheduler>
 ) : AuthRepository {
 
     private val TAG = "AuthRepositoryImpl"
@@ -73,6 +75,9 @@ class AuthRepositoryImpl @Inject constructor(
                         is SessionStatus.NotAuthenticated -> {
                             _authState.value = AuthSessionState.Unauthenticated
                             database.crmSessionDao().setEnabled(false)
+                            runCatching {
+                                crmReminderScheduler.get().cancelAllScheduledReminders(resetSessionBaseline = false)
+                            }
                         }
                         else -> {
                             val existingSession = auth.currentSessionOrNull()
@@ -533,6 +538,7 @@ class AuthRepositoryImpl @Inject constructor(
             }
             runCatching { ringtoneRepository.get().clearPersonSpecificRingtones() }
             runCatching { manualRingtoneOverrideStore.get().clearAll() }
+            runCatching { crmReminderScheduler.get().cancelAllScheduledReminders(resetSessionBaseline = true) }
         } catch (e: Exception) {
             Log.w(TAG, "Failed clearing cached tenant tables: ${e.message}")
         }

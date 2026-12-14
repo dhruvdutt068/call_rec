@@ -141,6 +141,9 @@ fun CrmNav3Container(
     LaunchedEffect(pendingNavKey) {
         pendingNavKey?.let { key ->
             when (key) {
+                is Nav3Key.Task, is Nav3Key.Meeting -> {
+                    multiStack.selectTab(CrmBottomTab.CRM)
+                }
                 is Nav3Key.Contacts.ContactDetails, is Nav3Key.Contacts.DeviceContactDetails -> {
                     multiStack.selectTab(CrmBottomTab.CONTACTS)
                 }
@@ -152,7 +155,9 @@ fun CrmNav3Container(
                 }
                 else -> {}
             }
-            multiStack.navigate(key)
+            if (multiStack.currentKey != key) {
+                multiStack.navigate(key)
+            }
             callViewModel.consumePendingNavigationKey()
         }
     }

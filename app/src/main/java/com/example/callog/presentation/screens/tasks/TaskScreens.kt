@@ -734,9 +734,11 @@ fun TaskDetailsScreen(
     modifier: Modifier = Modifier,
     viewModel: CallViewModel = hiltViewModel()
 ) {
-    val allTasks by viewModel.allLeadTasks.collectAsState()
     val numericId = taskId.toLongOrNull()
-    val item = remember(allTasks, numericId) { allTasks.find { it.task.id == numericId } }
+    val loadState by remember(numericId) {
+        viewModel.observeTaskDetailsState(numericId)
+    }.collectAsState(initial = CallViewModel.CrmItemLoadState.Loading)
+    val item = (loadState as? CallViewModel.CrmItemLoadState.Loaded)?.item
     var outcomeInput by remember(item?.task?.id) { mutableStateOf(item?.task?.outcome ?: "") }
     var pendingConfirmation by remember { mutableStateOf<PendingCrmUpdate?>(null) }
 
@@ -770,7 +772,16 @@ fun TaskDetailsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        if (item == null) {
+        if (loadState is CallViewModel.CrmItemLoadState.Loading) {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        } else if (item == null) {
             Box(
                 modifier = modifier
                     .fillMaxSize()

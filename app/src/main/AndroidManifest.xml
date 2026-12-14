@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.WRITE_CONTACTS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -141,6 +143,37 @@
                 <action android:name="com.example.callog.ACTION_DISCONNECT_CALL" />
                 <action android:name="com.example.callog.ACTION_TOGGLE_MUTE" />
                 <action android:name="com.example.callog.ACTION_TOGGLE_SPEAKER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- CRM Meeting & Task Reminder Alarm, Action, and Reschedule Receivers -->
+        <receiver
+            android:name=".core.notification.CrmReminderAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.callog.ACTION_CRM_REMINDER_ALARM" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".core.notification.CrmReminderActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.callog.ACTION_CRM_COMPLETE_TASK" />
+                <action android:name="com.example.callog.ACTION_CRM_SNOOZE_TASK" />
+                <action android:name="com.example.callog.ACTION_CRM_SNOOZE_MEETING" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".core.notification.CrmReminderRescheduleReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 

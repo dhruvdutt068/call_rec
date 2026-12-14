@@ -47,6 +47,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import com.example.callog.core.notification.CrmReminderScheduler
+import com.example.callog.core.notification.CrmReminderType
+import dagger.Lazy
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -77,7 +80,8 @@ class LeadMasterRepositoryImpl @Inject constructor(
     private val leadRequirementDao: LeadRequirementDao,
     private val supabaseService: SupabaseService,
     private val contactRingtoneSyncManager: ContactRingtoneSyncManager,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val crmReminderScheduler: Lazy<CrmReminderScheduler>
 ) : LeadMasterRepository {
 
     companion object {
@@ -721,8 +725,15 @@ class LeadMasterRepositoryImpl @Inject constructor(
                         leadTaskDao.deleteTask(tempId)
                         leadTaskDao.insertTask(created)
                     }
+                    runCatching {
+                        crmReminderScheduler.get().markLocalItemCreated(CrmReminderType.TASK, created.id)
+                        crmReminderScheduler.get().reconcileAllReminders(emitNewAssignmentAlerts = false)
+                    }
                     return@withContext Result.success(created)
                 }
+            }
+            runCatching {
+                crmReminderScheduler.get().reconcileAllReminders(emitNewAssignmentAlerts = false)
             }
             Result.success(localTask)
         }
@@ -764,6 +775,12 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 if (res.isSuccess) {
                     leadTaskDao.markSynced(taskId)
                 }
+            }
+            runCatching {
+                if (completed) {
+                    crmReminderScheduler.get().cancelItemAlarmsAndNotification(CrmReminderType.TASK, taskId)
+                }
+                crmReminderScheduler.get().reconcileAllReminders(emitNewAssignmentAlerts = false)
             }
             Result.success(Unit)
         }
@@ -810,8 +827,15 @@ class LeadMasterRepositoryImpl @Inject constructor(
                         leadConsultationDao.deleteConsultation(tempId)
                         leadConsultationDao.insertConsultation(created)
                     }
+                    runCatching {
+                        crmReminderScheduler.get().markLocalItemCreated(CrmReminderType.MEETING, created.id)
+                        crmReminderScheduler.get().reconcileAllReminders(emitNewAssignmentAlerts = false)
+                    }
                     return@withContext Result.success(created)
                 }
+            }
+            runCatching {
+                crmReminderScheduler.get().reconcileAllReminders(emitNewAssignmentAlerts = false)
             }
             Result.success(local)
         }
@@ -835,6 +859,12 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 if (res.isSuccess) {
                     leadConsultationDao.markSynced(consultationId)
                 }
+            }
+            runCatching {
+                if (!status.trim().equals("scheduled", ignoreCase = true)) {
+                    crmReminderScheduler.get().cancelItemAlarmsAndNotification(CrmReminderType.MEETING, consultationId)
+                }
+                crmReminderScheduler.get().reconcileAllReminders(emitNewAssignmentAlerts = false)
             }
             Result.success(Unit)
         }
@@ -1063,8 +1093,12 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 // 4. Pull child tables without clobbering pending local rows
                 val currentUserId = currentAuthenticatedUserId()
                 val pendingTaskIds = leadTaskDao.getPendingSyncTasks().map { it.id }.toSet()
+                var tasksSyncSucceeded = false
                 if (currentUserId != null) {
-                    supabaseService.fetchLeadTasks(tenant = tenant, assigneeId = currentUserId, limit = 500).getOrNull()?.let { list ->
+                    val tasksResult = supabaseService.fetchLeadTasks(tenant = tenant, assigneeId = currentUserId, limit = 500)
+                    if (tasksResult.isSuccess) {
+                        val list = tasksResult.getOrThrow()
+                        val remoteTaskIds = list.mapNotNull { it.id }.toSet()
                         val entities = list
                             .map { LeadTaskEntity.fromRemote(it) }
                             .filter { it.id !in pendingTaskIds && isTaskAssignedToUser(it, currentUserId) }
@@ -1073,7 +1107,15 @@ class LeadMasterRepositoryImpl @Inject constructor(
                             check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
                             leadTaskDao.deleteSyncedTasksNotAssignedTo(currentUserId)
                             if (entities.isNotEmpty()) leadTaskDao.insertTasks(entities)
+                            if (list.size < 500) {
+                                val staleTaskIds = leadTaskDao.getSyncedTaskIds()
+                                    .filter { it !in remoteTaskIds && it !in pendingTaskIds }
+                                staleTaskIds.chunked(500).forEach { chunk ->
+                                    leadTaskDao.deleteTasksByIds(chunk)
+                                }
+                            }
                         }
+                        tasksSyncSucceeded = true
                     }
                 }
 
@@ -1090,15 +1132,25 @@ class LeadMasterRepositoryImpl @Inject constructor(
                 }
 
                 val pendingConsultIds = leadConsultationDao.getPendingSyncConsultations().map { it.id }.toSet()
-                supabaseService.fetchLeadConsultations(tenant = tenant, limit = 500).getOrNull()?.let { list ->
+                var meetingsSyncSucceeded = false
+                val consultResult = supabaseService.fetchLeadConsultations(tenant = tenant, limit = 500)
+                if (consultResult.isSuccess) {
+                    val list = consultResult.getOrThrow()
+                    val remoteConsultIds = list.mapNotNull { it.id }.toSet()
                     val entities = list.map { LeadConsultationEntity.fromRemote(it) }.filter { it.id !in pendingConsultIds }
-                    if (entities.isNotEmpty()) {
-                        database.withTransaction {
-                            tenant.checkAccount(currentAuthenticatedUserId())
-                            check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
-                            leadConsultationDao.insertConsultations(entities)
+                    database.withTransaction {
+                        tenant.checkAccount(currentAuthenticatedUserId())
+                        check(database.crmSessionDao().current() == CrmSessionEntity(tenant.userId, tenant.tenantId))
+                        if (entities.isNotEmpty()) leadConsultationDao.insertConsultations(entities)
+                        if (list.size < 500) {
+                            val staleConsultIds = leadConsultationDao.getSyncedConsultationIds()
+                                .filter { it !in remoteConsultIds && it !in pendingConsultIds }
+                            staleConsultIds.chunked(500).forEach { chunk ->
+                                leadConsultationDao.deleteConsultationsByIds(chunk)
+                            }
                         }
                     }
+                    meetingsSyncSucceeded = true
                 }
 
                 val pendingReqIds = leadRequirementDao.getPendingSyncRequirements().map { it.id }.toSet()
@@ -1111,6 +1163,16 @@ class LeadMasterRepositoryImpl @Inject constructor(
                             leadRequirementDao.insertRequirements(entities)
                         }
                     }
+                }
+
+                runCatching {
+                    crmReminderScheduler.get().reconcileAllReminders(
+                        emitNewAssignmentAlerts = true,
+                        tasksSyncSucceeded = tasksSyncSucceeded,
+                        meetingsSyncSucceeded = meetingsSyncSucceeded
+                    )
+                }.onFailure { e ->
+                    Log.w(TAG, "CRM reminder reconciliation warning: ${e.message}")
                 }
 
                 DeveloperLogger.success(
@@ -1190,6 +1252,13 @@ class LeadMasterRepositoryImpl @Inject constructor(
                         leadTaskDao.deleteTask(task.id)
                         leadTaskDao.insertTask(created)
                     }
+                    runCatching {
+                        crmReminderScheduler.get().onLocalIdPromoted(
+                            type = CrmReminderType.TASK,
+                            oldTempId = task.id,
+                            newServerId = created.id
+                        )
+                    }
                 }
             } else {
                 val res = supabaseService.updateLeadTask(
@@ -1235,6 +1304,13 @@ class LeadMasterRepositoryImpl @Inject constructor(
                     database.withTransaction {
                         leadConsultationDao.deleteConsultation(item.id)
                         leadConsultationDao.insertConsultation(created)
+                    }
+                    runCatching {
+                        crmReminderScheduler.get().onLocalIdPromoted(
+                            type = CrmReminderType.MEETING,
+                            oldTempId = item.id,
+                            newServerId = created.id
+                        )
                     }
                 }
             } else {

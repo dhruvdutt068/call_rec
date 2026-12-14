@@ -65,6 +65,15 @@ interface LeadSourceDao {
 private const val ACTIVE_TENANT_CHILD_LEADS =
     "leadId IN (SELECT id FROM leads_master WHERE tenantId = (SELECT tenantId FROM crm_session WHERE slot = 1 AND enabled = 1))"
 
+private const val ACTIVE_TENANT_OR_CONSULTANT_MEETING =
+    """(
+        $ACTIVE_TENANT_CHILD_LEADS
+        OR (
+            EXISTS (SELECT 1 FROM crm_session WHERE slot = 1 AND enabled = 1)
+            AND lower(trim(COALESCE(fkConsultant, ''))) = lower(trim((SELECT userId FROM crm_session WHERE slot = 1 AND enabled = 1)))
+        )
+    )"""
+
 @Dao
 interface LeadConsultationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -73,19 +82,22 @@ interface LeadConsultationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConsultations(consultations: List<LeadConsultationEntity>)
 
-    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS ORDER BY scheduledAt DESC")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_OR_CONSULTANT_MEETING ORDER BY scheduledAt DESC")
     fun getAllConsultationsFlow(): Flow<List<LeadConsultationEntity>>
 
-    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND leadId = :leadId ORDER BY scheduledAt DESC")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_OR_CONSULTANT_MEETING ORDER BY scheduledAt ASC")
+    suspend fun getAllConsultations(): List<LeadConsultationEntity>
+
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_OR_CONSULTANT_MEETING AND leadId = :leadId ORDER BY scheduledAt DESC")
     fun getConsultationsForLeadFlow(leadId: Long): Flow<List<LeadConsultationEntity>>
 
-    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND leadId = :leadId ORDER BY scheduledAt DESC")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_OR_CONSULTANT_MEETING AND leadId = :leadId ORDER BY scheduledAt DESC")
     suspend fun getConsultationsForLead(leadId: Long): List<LeadConsultationEntity>
 
-    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND id = :id LIMIT 1")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_OR_CONSULTANT_MEETING AND id = :id LIMIT 1")
     suspend fun getConsultationById(id: Long): LeadConsultationEntity?
 
-    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_CHILD_LEADS AND id = :id LIMIT 1")
+    @Query("SELECT * FROM lead_consultations WHERE $ACTIVE_TENANT_OR_CONSULTANT_MEETING AND id = :id LIMIT 1")
     fun getConsultationByIdFlow(id: Long): Flow<LeadConsultationEntity?>
 
     @Query("SELECT * FROM lead_consultations WHERE syncStatus != 'SYNCED' ORDER BY updatedAt ASC")
@@ -101,7 +113,7 @@ interface LeadConsultationDao {
             outcome = :outcome,
             updatedAt = :updatedAt,
             syncStatus = :syncStatus
-        WHERE id = :id AND $ACTIVE_TENANT_CHILD_LEADS
+        WHERE id = :id AND $ACTIVE_TENANT_OR_CONSULTANT_MEETING
         """
     )
     suspend fun updateConsultationOutcome(
@@ -114,6 +126,12 @@ interface LeadConsultationDao {
 
     @Query("UPDATE lead_consultations SET syncStatus = 'SYNCED', isLocalOnly = 0 WHERE id = :id")
     suspend fun markSynced(id: Long)
+
+    @Query("SELECT id FROM lead_consultations WHERE syncStatus = 'SYNCED' AND isLocalOnly = 0")
+    suspend fun getSyncedConsultationIds(): List<Long>
+
+    @Query("DELETE FROM lead_consultations WHERE id IN (:ids)")
+    suspend fun deleteConsultationsByIds(ids: List<Long>)
 
     @Query("DELETE FROM lead_consultations WHERE id = :id")
     suspend fun deleteConsultation(id: Long)

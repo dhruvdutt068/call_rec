@@ -75,8 +75,36 @@ interface LeadTaskDao {
         syncStatus: String = "PENDING"
     )
 
+    @Query(
+        """
+        UPDATE lead_tasks
+        SET status = 'completed',
+            outcome = :outcome,
+            completedAt = :completedAt,
+            completedByName = :completedByName,
+            updatedAt = :updatedAt,
+            syncStatus = 'PENDING'
+        WHERE id = :id
+          AND $ACTIVE_TENANT_LEADS
+          AND lower(trim(COALESCE(fkAssignee, ''))) = lower(trim((SELECT userId FROM crm_session WHERE slot = 1 AND enabled = 1)))
+        """
+    )
+    suspend fun completeTaskForActiveSession(
+        id: Long,
+        outcome: String,
+        completedAt: String,
+        completedByName: String,
+        updatedAt: String
+    ): Int
+
     @Query("UPDATE lead_tasks SET syncStatus = 'SYNCED', isLocalOnly = 0 WHERE id = :id")
     suspend fun markSynced(id: Long)
+
+    @Query("SELECT id FROM lead_tasks WHERE syncStatus = 'SYNCED' AND isLocalOnly = 0")
+    suspend fun getSyncedTaskIds(): List<Long>
+
+    @Query("DELETE FROM lead_tasks WHERE id IN (:ids)")
+    suspend fun deleteTasksByIds(ids: List<Long>)
 
     @Query("DELETE FROM lead_tasks WHERE id = :id")
     suspend fun deleteTask(id: Long)

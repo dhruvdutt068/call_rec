@@ -58,6 +58,8 @@ class CallViewModel @Inject constructor(
     private val authRepository: com.example.callog.domain.repository.AuthRepository,
     private val leadMasterRepository: com.example.callog.domain.repository.LeadMasterRepository,
     private val postCallPreferences: com.example.callog.core.config.PostCallPreferences,
+    private val crmNotificationPreferences: com.example.callog.core.config.CrmNotificationPreferences,
+    private val crmReminderScheduler: com.example.callog.core.notification.CrmReminderScheduler,
     private val crmSessionDao: com.example.callog.data.local.dao.CrmSessionDao
 ) : ViewModel() {
 
@@ -74,6 +76,38 @@ class CallViewModel @Inject constructor(
 
     fun setPostCallCrmEnabled(enabled: Boolean) {
         postCallPreferences.setPostCallCrmEnabled(enabled)
+    }
+
+    val crmNotificationSettings: StateFlow<com.example.callog.core.config.CrmNotificationSettings> =
+        crmNotificationPreferences.settingsFlow
+
+    fun setMeetingRemindersEnabled(enabled: Boolean) {
+        crmNotificationPreferences.setMeetingRemindersEnabled(enabled)
+        refreshCrmReminders()
+    }
+
+    fun setTaskRemindersEnabled(enabled: Boolean) {
+        crmNotificationPreferences.setTaskRemindersEnabled(enabled)
+        refreshCrmReminders()
+    }
+
+    fun setNewAssignmentAlertsEnabled(enabled: Boolean) {
+        crmNotificationPreferences.setNewAssignmentAlertsEnabled(enabled)
+    }
+
+    fun setReminderLeadTimeMinutes(minutes: Int) {
+        crmNotificationPreferences.setLeadTimeMinutes(minutes)
+        refreshCrmReminders()
+    }
+
+    fun canScheduleExactAlarms(): Boolean = crmReminderScheduler.canScheduleExactAlarms()
+
+    fun refreshCrmReminders() {
+        viewModelScope.launch {
+            runCatching {
+                crmReminderScheduler.reconcileAllReminders(emitNewAssignmentAlerts = false)
+            }
+        }
     }
 
     fun handleDeepLink(uri: android.net.Uri?) {
@@ -914,6 +948,46 @@ class CallViewModel @Inject constructor(
     val allLeadConsultations: StateFlow<List<com.example.callog.domain.model.LeadConsultationWithLead>> =
         leadMasterRepository.observeAllConsultations()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    sealed interface CrmItemLoadState<out T> {
+        data object Loading : CrmItemLoadState<Nothing>
+        data class Loaded<T>(val item: T) : CrmItemLoadState<T>
+        data object NotFound : CrmItemLoadState<Nothing>
+    }
+
+    fun observeTaskDetailsState(
+        taskId: Long?
+    ): Flow<CrmItemLoadState<com.example.callog.domain.model.LeadTaskWithLead>> {
+        if (taskId == null) return flowOf(CrmItemLoadState.NotFound)
+        return combine(
+            authRepository.authState,
+            leadMasterRepository.observeAllTasks()
+        ) { authState, tasks ->
+            if (authState is com.example.callog.domain.model.AuthSessionState.Loading) {
+                CrmItemLoadState.Loading
+            } else {
+                val found = tasks.find { it.task.id == taskId }
+                if (found != null) CrmItemLoadState.Loaded(found) else CrmItemLoadState.NotFound
+            }
+        }
+    }
+
+    fun observeMeetingDetailsState(
+        meetingId: Long?
+    ): Flow<CrmItemLoadState<com.example.callog.domain.model.LeadConsultationWithLead>> {
+        if (meetingId == null) return flowOf(CrmItemLoadState.NotFound)
+        return combine(
+            authRepository.authState,
+            leadMasterRepository.observeAllConsultations()
+        ) { authState, consultations ->
+            if (authState is com.example.callog.domain.model.AuthSessionState.Loading) {
+                CrmItemLoadState.Loading
+            } else {
+                val found = consultations.find { it.consultation.id == meetingId }
+                if (found != null) CrmItemLoadState.Loaded(found) else CrmItemLoadState.NotFound
+            }
+        }
+    }
 
     val leadStages: StateFlow<List<com.example.callog.data.remote.model.SupabaseLeadStage>> = crmLookups
         .map { lookups ->

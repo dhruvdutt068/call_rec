@@ -65,6 +65,28 @@ class CallVaultApp : Application() {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
 
+            val meetingRemindersChannel = NotificationChannel(
+                MEETING_REMINDERS_CHANNEL_ID,
+                "Meeting Reminders",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Upcoming consultation and meeting alerts, snoozes, and new meeting assignments."
+                setShowBadge(true)
+                enableVibration(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            }
+
+            val taskRemindersChannel = NotificationChannel(
+                TASK_REMINDERS_CHANNEL_ID,
+                "Task Reminders",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Upcoming CRM task alerts, due reminders, and new task assignments."
+                setShowBadge(true)
+                enableVibration(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            }
+
             // Safe migration: remove legacy noisy notification channel if it exists
             try {
                 manager.deleteNotificationChannel(LEGACY_CALLS_NOTIFICATION_CHANNEL_ID)
@@ -77,6 +99,8 @@ class CallVaultApp : Application() {
             manager.createNotificationChannel(callsChannel)
             manager.createNotificationChannel(missedCallsChannel)
             manager.createNotificationChannel(postCallChannel)
+            manager.createNotificationChannel(meetingRemindersChannel)
+            manager.createNotificationChannel(taskRemindersChannel)
             DeveloperLogger.info("NOTIFICATION_CHANNEL", "Configured silent incoming call notification channel $CALLS_NOTIFICATION_CHANNEL_ID")
         }
     }
@@ -87,5 +111,7 @@ class CallVaultApp : Application() {
         const val LEGACY_CALLS_NOTIFICATION_CHANNEL_ID = "callog_incoming_calls"
         const val MISSED_CALLS_NOTIFICATION_CHANNEL_ID = "callog_missed_calls"
         const val POST_CALL_NOTIFICATION_CHANNEL_ID = "callog_post_call_crm"
+        const val MEETING_REMINDERS_CHANNEL_ID = "callog_meeting_reminders"
+        const val TASK_REMINDERS_CHANNEL_ID = "callog_task_reminders"
     }
 }

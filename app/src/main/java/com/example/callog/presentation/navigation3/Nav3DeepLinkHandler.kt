@@ -43,6 +43,42 @@ object Nav3DeepLinkHandler {
                     else -> Nav3Key.Auth.Login
                 }
             }
+            "task" -> {
+                val taskId = pathSegments.getOrNull(0) ?: uri.getQueryParameter("id")
+                if (!taskId.isNullOrBlank()) {
+                    Nav3Key.Task.TaskDetails(taskId = taskId)
+                } else {
+                    Nav3Key.Task.TaskList
+                }
+            }
+            "tasks" -> {
+                when (val sub = pathSegments.getOrNull(0)) {
+                    null -> Nav3Key.Task.TaskList
+                    "create" -> {
+                        val contactId = uri.getQueryParameter("contactId")
+                        Nav3Key.Task.CreateTask(initialContactId = contactId)
+                    }
+                    else -> Nav3Key.Task.TaskDetails(taskId = sub)
+                }
+            }
+            "meeting" -> {
+                val meetingId = pathSegments.getOrNull(0) ?: uri.getQueryParameter("id")
+                if (!meetingId.isNullOrBlank()) {
+                    Nav3Key.Meeting.MeetingDetails(meetingId = meetingId)
+                } else {
+                    Nav3Key.Meeting.MeetingList
+                }
+            }
+            "meetings" -> {
+                when (val sub = pathSegments.getOrNull(0)) {
+                    null -> Nav3Key.Meeting.MeetingList
+                    "schedule" -> {
+                        val contactId = uri.getQueryParameter("contactId")
+                        Nav3Key.Meeting.ScheduleMeeting(initialContactId = contactId)
+                    }
+                    else -> Nav3Key.Meeting.MeetingDetails(meetingId = sub)
+                }
+            }
             "crm" -> {
                 when (pathSegments.getOrNull(0)) {
                     "contacts" -> {

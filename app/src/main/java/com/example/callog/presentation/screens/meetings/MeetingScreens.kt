@@ -530,9 +530,11 @@ fun MeetingDetailsScreen(
     modifier: Modifier = Modifier,
     viewModel: CallViewModel = hiltViewModel()
 ) {
-    val consultations by viewModel.allLeadConsultations.collectAsState()
     val numericId = meetingId.toLongOrNull()
-    val item = remember(consultations, numericId) { consultations.find { it.consultation.id == numericId } }
+    val loadState by remember(numericId) {
+        viewModel.observeMeetingDetailsState(numericId)
+    }.collectAsState(initial = CallViewModel.CrmItemLoadState.Loading)
+    val item = (loadState as? CallViewModel.CrmItemLoadState.Loaded)?.item
 
     var statusChoice by remember(item?.consultation?.id) { mutableStateOf(item?.consultation?.status ?: "scheduled") }
     var outcomeInput by remember(item?.consultation?.id) { mutableStateOf(item?.consultation?.outcome ?: "") }
@@ -565,7 +567,16 @@ fun MeetingDetailsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        if (item == null) {
+        if (loadState is CallViewModel.CrmItemLoadState.Loading) {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        } else if (item == null) {
             Box(
                 modifier = modifier
                     .fillMaxSize()
